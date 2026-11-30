@@ -223,7 +223,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 .bar{height:8px;background:#0b131b;border-radius:6px;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:var(--ok)}
 .post{padding:10px 0;border-bottom:1px solid var(--line)}.post small{color:var(--mut)}.mut{color:var(--mut)}
 .rv{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--mut)}.rv label{display:inline-flex;align-items:center;gap:3px;margin-left:6px}.rv input{margin:0}.rv .me{color:var(--ink);font-weight:600}
-.rx{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.rx button{background:#0b131b;border:1px solid var(--line);color:var(--ink);font-weight:400;padding:2px 9px;border-radius:20px;font-size:14px}.rx button.on{border-color:var(--acc);background:#10273b}.rx b{font-size:12px;margin-left:3px;color:var(--mut)}
+.rx{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.rx button{background:#0b131b;border:1px solid var(--line);color:var(--ink);font-weight:400;padding:2px 9px;border-radius:20px;font-size:14px}.rx button.on{border-color:var(--acc);background:#10273b}.rx b{font-size:12px;margin-left:3px;color:var(--mut)}.rxwho{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:5px}.rxwho .mut{color:#5d6b7c}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 `;
 
@@ -318,7 +318,7 @@ $("#team").innerHTML=MEMBERS.map(m=>{const c=B.tasks.filter(t=>t.owner===m),d=c.
 drawFiles();
 $("#posts").innerHTML=B.posts.map(p=>\`<div class="post"><small>\${esc(p.by||"Someone")} · \${new Date(p.at).toLocaleString()}</small><div>\${esc(p.text).replace(/\\n/g,"<br>")}</div>\${rxRow(p)}</div>\`).join("")||'<p class="mut">No posts yet.</p>'}
 const RX=[["up","\u{1F44D}"],["down","\u{1F44E}"],["smile","\u{1F642}"],["bang","\u2757"],["q","\u2753"]];
-function rxRow(p){const r=p.reacts||{};return '<div class="rx">'+RX.map(([k,e])=>{const l=r[k]||[];return \`<button class="\${l.includes(me.value)?"on":""}" title="\${l.length?esc(l.join(", ")):"React"}" onclick="react(\${p.at},'\${k}')">\${e}\${l.length?"<b>"+l.length+"</b>":""}</button>\`}).join("")+"</div>"}
+function rxRow(p){const r=p.reacts||{};return '<div class="rx">'+RX.map(([k,e])=>{const l=r[k]||[];return \`<button class="\${l.includes(me.value)?"on":""}" title="\${l.length?esc(l.join(", ")):"React"}" onclick="react(\${p.at},'\${k}')">\${e}\${l.length?"<b>"+l.length+"</b>":""}</button>\`}).join("")+"</div>"+'<div class="rxwho">'+MEMBERS.filter(m=>m!==p.by).map(m=>{const em=RX.filter(([k])=>(r[k]||[]).includes(m)).map(([,e])=>e).join("");return em?\`<span>\${m} \${em}</span>\`:\`<span class="mut">\${m}</span>\`}).join("")+"</div>"}
 function react(at,k){const w=who();if(w)op({kind:"react",at,emoji:k,by:w})}
 function vote(id){const w=who();if(w)op({kind:"vote",by:w,option:id})}
 function addOpt(){const w=who();const v=$("#newopt").value.trim();if(w&&v){op({kind:"addOption",by:w,text:v});$("#newopt").value=""}}

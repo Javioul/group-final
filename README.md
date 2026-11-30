@@ -8,7 +8,7 @@ Home base for Group 1 of Monroe University IT100 46: the final project where we 
 * Our business: Fresh Press Dry Cleaners, one location
 * Team list, duties table, and a shared task board
 * Shared documents: drag and drop uploads up to 900 MB each, with Reviewed and Approved checkmarks for every member
-* Message board
+* Message board with reactions (thumbs up, thumbs down, smiley, !, ?)
 
 Everything is on one page at the root. There is no sign in, so anyone with the link can see it and download the files. Search engines are told not to list it.
 

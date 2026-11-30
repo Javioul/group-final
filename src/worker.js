@@ -1,0 +1,340 @@
+// Group 1 hub for IT100-46 final project. Cloudflare Worker.
+// Binding: HUB (KV namespace). Everything is served at the root, no sign in.
+
+const MEMBERS = ["Brad", "Zekeo", "Corey", "Semone", "Vishnu"];
+const DUE = "2026-12-11T17:00:00-05:00";
+const MB = 1024 * 1024;
+const CHUNK = 20 * MB; // each KV value must stay under 25 MB
+const MAX_FILE = 900 * MB; // free KV plan holds 1 GB in total
+const QUOTA = 950 * MB;
+
+const DEFAULT_TASKS = [
+  ["Agree on the business at the first meeting", "Brad"],
+  ["Coordinate the group in Blackboard (save message screenshots)", "Brad"],
+  ["Write the business overview: services, locations, staff roles", "Brad"],
+  ["Research desktops, laptops and operating systems", "Zekeo"],
+  ["Research productivity tools and business specific software", "Corey"],
+  ["Research security software and internet service per location", "Semone"],
+  ["Compare tablets and smartphones", "Vishnu"],
+  ["Share research with the group (by Dec 4)", ""],
+  ["Assemble the Excel workbook with cost charts", "Zekeo"],
+  ["Assemble the Word report with title and citations pages", "Brad"],
+  ["Assemble the PowerPoint with final recommendations", "Vishnu"],
+  ["Combine drafts (by Dec 7)", ""],
+  ["Schedule and host the recording (by Dec 9)", "Semone"],
+  ["Submit Word, Excel, PowerPoint and recording to the Dropbox (Dec 11, 5 PM ET)", "Brad"],
+  ["Everyone sends the contribution spreadsheet in Blackboard Messages", ""],
+].map(([t, o], i) => ({ id: "t" + i, text: t, owner: o, done: false }));
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    if (url.hostname.startsWith("www.")) {
+      url.hostname = url.hostname.slice(4);
+      return Response.redirect(url.toString(), 301);
+    }
+    if (p === "/team") return Response.redirect(url.origin + "/", 301);
+    if (p === "/") return html(hubPage());
+    if (p === "/api/files" && req.method === "GET") return listFiles(env);
+    if (p === "/api/files" && req.method === "POST") return upload(req, env);
+    let m = p.match(/^\/files\/([a-z0-9]+)$/);
+    if (m && req.method === "GET") return download(env, m[1], url.searchParams.has("view"));
+    if (m && req.method === "DELETE") return removeFile(env, m[1]);
+    if (p === "/api/up/start" && req.method === "POST") return upStart(req, env);
+    let u = p.match(/^\/api\/up\/([a-z0-9]+)\/(\d{1,3})$/);
+    if (u && req.method === "PUT") { await env.HUB.put(`chunk:${u[1]}:${u[2]}`, req.body); return json({ ok: true }); }
+    u = p.match(/^\/api\/up\/([a-z0-9]+)\/done$/);
+    if (u && req.method === "POST") return upDone(req, env, u[1]);
+    if (p === "/api/board" && req.method === "GET") return json(await board(env));
+    if (p === "/api/board" && req.method === "POST") return saveBoard(req, env);
+    return new Response("Not found", { status: 404 });
+  },
+};
+
+async function allFiles(env) {
+  const out = [];
+  let cursor;
+  do {
+    const r = await env.HUB.list({ prefix: "file:", cursor });
+    for (const k of r.keys) out.push({ id: k.name.slice(5), ...(k.metadata || {}) });
+    cursor = r.list_complete ? null : r.cursor;
+  } while (cursor);
+  out.sort((a, b) => (b.at || 0) - (a.at || 0));
+  return out;
+}
+async function listFiles(env) {
+  const f = await allFiles(env);
+  return json({ files: f, used: f.reduce((t, x) => t + (x.size || 0), 0), quota: QUOTA, max: MAX_FILE });
+}
+function cleanMeta(o) {
+  return {
+    name: String(o.name || "file").slice(0, 180),
+    size: Math.max(0, Number(o.size) || 0),
+    type: String(o.type || "application/octet-stream").slice(0, 100),
+    by: String(o.by || "").slice(0, 60),
+    tag: String(o.tag || "").slice(0, 40),
+    note: String(o.note || "").slice(0, 200),
+  };
+}
+async function upStart(req, env) {
+  const meta = cleanMeta(await req.json());
+  if (meta.size > MAX_FILE) return json({ error: "Files must be under 900 MB" }, 413);
+  const used = (await allFiles(env)).reduce((t, x) => t + (x.size || 0), 0);
+  if (used + meta.size > QUOTA) return json({ error: "Not enough space left. Delete old files first." }, 413);
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return json({ id, chunk: CHUNK });
+}
+async function upDone(req, env, id) {
+  const o = await req.json();
+  const meta = { ...cleanMeta(o), chunks: Math.min(999, Math.max(1, Number(o.chunks) || 1)), at: Date.now() };
+  await env.HUB.put("file:" + id, "", { metadata: meta });
+  return json({ ok: true, id, ...meta });
+}
+async function removeFile(env, id) {
+  const r = await env.HUB.getWithMetadata("file:" + id);
+  const n = (r.metadata && r.metadata.chunks) || 0;
+  for (let i = 0; i < n; i++) await env.HUB.delete(`chunk:${id}:${i}`);
+  await env.HUB.delete("file:" + id);
+  return json({ ok: true });
+}
+async function upload(req, env) {
+  const f = await req.formData();
+  const file = f.get("file");
+  if (!file || typeof file === "string") return json({ error: "No file" }, 400);
+  if (file.size > 24 * MB) return json({ error: "Files must be under 24 MB" }, 413);
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const meta = {
+    name: String(file.name).slice(0, 180),
+    size: file.size,
+    type: file.type || "application/octet-stream",
+    by: String(f.get("by") || "").slice(0, 60),
+    tag: String(f.get("tag") || "").slice(0, 40),
+    note: String(f.get("note") || "").slice(0, 200),
+    at: Date.now(),
+  };
+  await env.HUB.put("file:" + id, await file.arrayBuffer(), { metadata: meta });
+  return json({ ok: true, id, ...meta });
+}
+async function download(env, id, view) {
+  const r = await env.HUB.getWithMetadata("file:" + id, { type: "stream" });
+  if (r.value === null) return new Response("Not found", { status: 404 });
+  const m = r.metadata || {};
+  let body = r.value;
+  if (m.chunks) {
+    let i = 0, reader = null;
+    body = new ReadableStream({
+      async pull(c) {
+        for (;;) {
+          if (!reader) {
+            if (i >= m.chunks) return c.close();
+            const s = await env.HUB.get(`chunk:${id}:${i++}`, { type: "stream" });
+            if (!s) return c.error(new Error("missing part"));
+            reader = s.getReader();
+          }
+          const x = await reader.read();
+          if (x.done) { reader = null; continue; }
+          return c.enqueue(x.value);
+        }
+      },
+    });
+  }
+  const safe = (m.name || "file").replace(/[^\w.\- ()]/g, "_");
+  const inline = view && /^(application\/pdf|image\/|text\/plain)/.test(m.type || "");
+  return new Response(body, {
+    headers: {
+      ...(m.size ? { "Content-Length": String(m.size) } : {}),
+      "Content-Type": m.type || "application/octet-stream",
+      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${safe}"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+async function board(env) {
+  const b = await env.HUB.get("board", { type: "json" });
+  const out = b || { business: "", tasks: DEFAULT_TASKS, posts: [] };
+  if (!out.poll) out.poll = { options: [{ id: "o1", text: "1 location dry cleaner" }, { id: "o2", text: "3 location dry cleaner" }], votes: {} };
+  return out;
+}
+async function saveBoard(req, env) {
+  const op = await req.json();
+  const b = await board(env);
+  if (op.kind === "business") b.business = String(op.value || "").slice(0, 2000);
+  const voter = String(op.by || "").slice(0, 60);
+  if (op.kind === "addOption" && voter && op.text) {
+    const text = String(op.text).trim().slice(0, 120);
+    let o = b.poll.options.find((x) => x.text.toLowerCase() === text.toLowerCase());
+    if (!o && b.poll.options.length < 20) { o = { id: "o" + Date.now().toString(36), text, by: voter }; b.poll.options.push(o); }
+    if (o) b.poll.votes[voter] = o.id;
+  }
+  if (op.kind === "vote" && voter && b.poll.options.some((x) => x.id === op.option)) b.poll.votes[voter] = op.option;
+  if (op.kind === "unvote" && voter) delete b.poll.votes[voter];
+  if (op.kind === "delOption") { b.poll.options = b.poll.options.filter((x) => x.id !== op.id); for (const k in b.poll.votes) if (b.poll.votes[k] === op.id) delete b.poll.votes[k]; }
+  if (op.kind === "review" && voter && MEMBERS.includes(voter) && (op.field === "r" || op.field === "a") && /^[a-z0-9]+$/.test(String(op.id || ""))) {
+    b.reviews = b.reviews || {};
+    const f = (b.reviews[op.id] = b.reviews[op.id] || {});
+    const m = (f[voter] = f[voter] || {});
+    m[op.field] = !!op.value;
+  }
+  if (op.kind === "task") {
+    const t = b.tasks.find((x) => x.id === op.id);
+    if (t) { if ("owner" in op) t.owner = String(op.owner).slice(0, 60); if ("done" in op) t.done = !!op.done; }
+  }
+  if (op.kind === "addTask" && op.text) b.tasks.push({ id: "t" + Date.now().toString(36), text: String(op.text).slice(0, 200), owner: "", done: false });
+  if (op.kind === "delTask") b.tasks = b.tasks.filter((x) => x.id !== op.id);
+  if (op.kind === "post" && op.text) {
+    b.posts.unshift({ by: String(op.by || "").slice(0, 60), text: String(op.text).slice(0, 1500), at: Date.now() });
+    b.posts = b.posts.slice(0, 100);
+  }
+  await env.HUB.put("board", JSON.stringify(b));
+  return json(b);
+}
+
+const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const html = (s) => new Response(s, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin" } });
+
+const CSS = `
+:root{--bg:#0f1720;--card:#16212d;--line:#24364a;--ink:#e8eef5;--mut:#93a4b8;--acc:#4fb3ff;--ok:#3ecf8e;--warn:#f5b84a}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--acc)}header{padding:28px 20px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#132232,#0f1720)}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px}h1{margin:0;font-size:26px}h2{font-size:17px;margin:0 0 12px}
+.sub{color:var(--mut);margin-top:4px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px;margin:22px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}.wide{grid-column:1/-1}
+.count{display:flex;gap:14px;margin-top:14px;flex-wrap:wrap}.count div{background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:8px 14px;text-align:center}
+.count b{display:block;font-size:24px}.count span{color:var(--mut);font-size:12px}
+ul.clean{list-style:none;margin:0;padding:0}ul.clean li{padding:7px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+ul.clean li:last-child{border:0}.done .tx{color:var(--mut);text-decoration:line-through}.tx{flex:1}
+select,input,textarea,button{font:inherit;color:var(--ink);background:#0b131b;border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+button{background:var(--acc);color:#04121f;border:0;font-weight:600;cursor:pointer}button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line)}
+textarea{width:100%;min-height:70px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mut);cursor:pointer}.drop.on{border-color:var(--acc);color:var(--ink)}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}th{color:var(--mut);font-weight:500}
+.tag{font-size:12px;background:#0b131b;border:1px solid var(--line);border-radius:20px;padding:1px 8px;color:var(--mut)}
+.bar{height:8px;background:#0b131b;border-radius:6px;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:var(--ok)}
+.post{padding:10px 0;border-bottom:1px solid var(--line)}.post small{color:var(--mut)}.mut{color:var(--mut)}
+.rv{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--mut)}.rv label{display:inline-flex;align-items:center;gap:3px;margin-left:6px}.rv input{margin:0}.rv .me{color:var(--ink);font-weight:600}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+`;
+
+const DUTIES = [
+  ["Brad", "Coordinate the group in Blackboard and lead the business selection. Write the overview of the business, its services, locations, and staff roles. Assemble the <b>Word report</b> with a title page, at least three double spaced report pages in Calibri 11 or 12, and a separate citations page. Submit the Word, Excel, PowerPoint, and recording through the final Dropbox."],
+  ["Zekeo", "Research <b>desktops, laptops, and operating systems</b>. Recommend which employees need each device and how many to buy. Assemble the <b>Excel workbook</b> using everyone's data, with itemized costs and a comparison chart for each category."],
+  ["Corey", "Research <b>productivity tools and business specific software</b>. Recommend what the business should use, which staff need access, how many licenses or installations are needed, and whether the software works on the proposed devices."],
+  ["Semone", "Research <b>security software and internet service</b>. Check provider availability and cost for each location. Schedule and host the recording, then verify that the shared slides are visible and all five members can be seen and heard."],
+  ["Vishnu", "Evaluate whether staff need <b>tablets or smartphones</b> and compare options for each device type the business needs. Assemble the <b>PowerPoint</b> using everyone's slides and close with the group's final recommendations."],
+];
+const STEPS = [["First meeting", "Agree on the business"], ["December 4", "Share research"], ["December 7", "Combine drafts"], ["December 9", "Record"], ["December 11, 5 PM ET", "Official deadline"]];
+
+function hubPage() {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Group 1 | IT100 Final Project</title><style>${CSS}
+.duty td:first-child{font-weight:700;white-space:nowrap;width:110px;vertical-align:top}.duty td{vertical-align:top;font-size:15px}
+.time{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.time div{background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:12px}
+.time b{display:block}.time span{color:var(--mut);font-size:13px}.time .last{border-color:var(--warn)}</style></head><body>
+<header><div class="wrap top"><div><h1>IT100 Final Project: Group 1</h1>
+<div class="sub">Monroe University IT100 46. We recommend the technology a small business needs and explain our choices in Word, Excel, and a recorded PowerPoint.</div>
+<div class="count" id="count"></div></div>
+<div class="row" style="flex:0 0 auto;margin:0"><select id="me"><option value="">Pick your name</option>${MEMBERS.map((m) => `<option>${m}</option>`).join("")}</select>
+<a href="https://github.com/Javioul/group-final" target="_blank" rel="noopener"><button class="ghost">Code on GitHub</button></a>
+</div></div></header>
+<main class="wrap"><div class="grid">
+<section class="card wide"><h2>Official deadline: Friday, December 11, 2026, at 5 PM Eastern</h2>
+<div class="time">${STEPS.map((x, i) => `<div class="${i === STEPS.length - 1 ? "last" : ""}"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("")}</div>
+<p class="mut" style="margin-bottom:0">The first four dates are suggested group deadlines. The last one is the course deadline.</p></section>
+
+<section class="card"><h2>Our business</h2>
+<p style="font-size:22px;font-weight:700;margin:4px 0 2px">Fresh Press Dry Cleaners</p>
+<p style="margin:0 0 8px">A dry cleaner with one location</p>
+<p class="mut" style="margin:0">The group voted and this is final. Research every device, software and service for one dry cleaning shop and its staff.</p></section>
+
+<section class="card"><h2>Team</h2><ul class="clean" id="team"></ul>
+<p class="mut" style="font-size:13px">Instructor: Dr. Sayyid Cato. If someone does not answer, message them again and copy Dr. Cato.</p></section>
+
+<section class="card wide"><h2>Who does what</h2><table class="duty"><thead><tr><th>Member</th><th>Duties</th></tr></thead><tbody>
+${DUTIES.map((d) => `<tr><td>${d[0]}</td><td>${d[1]}</td></tr>`).join("")}</tbody></table></section>
+<section class="card wide"><h2>Everyone</h2>
+<p>Compare three options for each relevant category. Send the group your findings as a short Word section, Excel ready comparison rows, and slides. Include features or specs, benefits, risks, compatibility, costs, source links, and why your choice fits the business.</p>
+<p>Present your part on camera and dress professionally.</p>
+<p style="margin-bottom:0">Each person must separately send the contribution spreadsheet from the final Dropbox through Blackboard Messages, listing who worked on the project and what they did.</p></section>
+
+<section class="card wide"><div class="top"><h2>Task board</h2><span class="mut" id="prog"></span></div>
+<div class="bar"><i id="barfill" style="width:0"></i></div><ul class="clean" id="tasks"></ul>
+<div class="row"><input id="newtask" placeholder="Add a task"><button style="flex:0 0 auto" onclick="addTask()">Add</button></div></section>
+
+<section class="card wide"><h2>Shared documents</h2>
+<div class="drop" id="drop">Drop files here or click to choose (up to 900 MB each)<input type="file" id="pick" multiple hidden></div>
+<div class="row"><select id="tag"><option value="">Type</option><option>Research</option><option>Excel</option><option>Word</option><option>PowerPoint</option><option>Recording</option><option>Screenshots</option><option>Other</option></select>
+<input id="note" placeholder="Short note (optional)"></div><p id="upmsg" class="mut"></p><p id="space" class="mut" style="font-size:12px;margin:0 0 6px"></p>
+<p class="mut" style="font-size:13px;margin:4px 0 8px">Under each file, check Reviewed and Approved for your name. Pick your name at the top first.</p>
+<table><thead><tr><th>File</th><th>Type</th><th>From</th><th>Added</th><th></th></tr></thead><tbody id="files"><tr><td colspan="5" class="mut">Loading</td></tr></tbody></table></section>
+
+<section class="card"><h2>What we turn in</h2><ul class="clean">
+<li><span class="tx"><b>Word report.</b> Title page, at least 3 pages double spaced, Calibri 11 or 12, compare 3 options per device or service and justify the pick, separate citations page.</span></li>
+<li><span class="tx"><b>Excel.</b> Itemized cost for the 3 options in each area, with a comparison chart for each.</span></li>
+<li><span class="tx"><b>PowerPoint.</b> The business, the research, the comparisons and our recommendations.</span></li>
+<li><span class="tx"><b>Recording.</b> Zoom, Meet, Loom or OBS. Dr. Cato must see and hear every member while viewing the screen.</span></li>
+<li><span class="tx"><b>Contribution sheet.</b> Each member sends it separately in Blackboard Messages.</span></li></ul></section>
+
+<section class="card"><h2>Compare 3 of each</h2><ul class="clean">
+${["Desktops", "Laptops", "Tablets", "Smartphones", "Operating system", "Productivity tools", "Dry cleaning software", "Security software", "Internet provider"].map((x) => `<li><span class="tx">${x}</span></li>`).join("")}
+</ul><p class="mut" style="font-size:13px">For each: benefits, risks, specs, OS and apps, cost, and why it fits the business.</p></section>
+
+<section class="card wide"><h2>Message board</h2><textarea id="post" placeholder="Updates, questions, meeting times"></textarea>
+<div class="row"><button style="flex:0 0 auto" onclick="addPost()">Post</button></div><div id="posts"></div></section>
+</div></main>
+<script>
+const MEMBERS=${JSON.stringify(MEMBERS)},DUE=new Date(${JSON.stringify(DUE)});
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const me=$("#me");me.value=localStorage.me||"";me.onchange=()=>{localStorage.me=me.value;if(B)draw()};
+function who(){if(!me.value){alertBox("Pick your name at the top first.");return null}return me.value}
+function alertBox(t){$("#upmsg").textContent=t;if(t.startsWith("Pick")){me.focus();me.scrollIntoView({block:"center"})}else $("#upmsg").scrollIntoView({block:"center"})}
+function tick(){let ms=DUE-Date.now();if(ms<0){$("#count").innerHTML="<div><b>Due date passed</b></div>";return}
+const d=Math.floor(ms/864e5),h=Math.floor(ms/36e5)%24,m=Math.floor(ms/6e4)%60;
+$("#count").innerHTML=\`<div><b>\${d}</b><span>days</span></div><div><b>\${h}</b><span>hours</span></div><div><b>\${m}</b><span>minutes</span></div>\`}
+tick();setInterval(tick,30000);
+let B=null;
+async function op(o){const r=await fetch("/api/board",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(o)});B=await r.json();draw()}
+async function load(){B=await (await fetch("/api/board")).json();draw();files()}
+function draw(){const P=B.poll,tot=Object.keys(P.votes).length,mine=P.votes[me.value];
+if($("#poll"))$("#poll").innerHTML=P.options.map(o=>{const v=Object.keys(P.votes).filter(k=>P.votes[k]===o.id);const pct=tot?Math.round(100*v.length/tot):0;
+return \`<div style="margin:10px 0"><div class="top" style="align-items:center"><b>\${esc(o.text)}</b><span>\${mine===o.id?'<span class="tag" style="color:var(--ok)">your vote</span> ':''}<button class="\${mine===o.id?"ghost":""}" onclick="vote('\${o.id}')">\${mine===o.id?"Voted":"Vote"}</button>\${o.by?\` <button class="ghost" title="Remove option" onclick="if(confirm('Remove this option?'))op({kind:'delOption',id:'\${o.id}'})">x</button>\`:""}</span></div>
+<div class="bar" style="margin:6px 0 2px"><i style="width:\${pct}%;background:var(--acc)"></i></div><small class="mut">\${v.length} vote\${v.length===1?"":"s"}\${v.length?": "+v.map(esc).join(", "):""}</small></div>\`}).join("")+\`<p class="mut" style="font-size:13px;margin:6px 0 0">\${tot} of \${MEMBERS.length} voted\${tot<MEMBERS.length?". Waiting on "+MEMBERS.filter(m=>!P.votes[m]).join(", "):""}</p>\`;
+const n=B.tasks.filter(t=>t.done).length;$("#prog").textContent=n+" of "+B.tasks.length+" done";$("#barfill").style.width=(B.tasks.length?100*n/B.tasks.length:0)+"%";
+$("#tasks").innerHTML=B.tasks.map(t=>\`<li class="\${t.done?"done":""}"><input type="checkbox" \${t.done?"checked":""} onchange="op({kind:'task',id:'\${t.id}',done:this.checked})">
+<span class="tx">\${esc(t.text)}</span><select onchange="op({kind:'task',id:'\${t.id}',owner:this.value})"><option value="">Unassigned</option>\${MEMBERS.map(m=>\`<option \${t.owner===m?"selected":""}>\${m}</option>\`).join("")}</select>
+<button class="ghost" title="Remove" onclick="if(confirm('Remove this task?'))op({kind:'delTask',id:'\${t.id}'})">x</button></li>\`).join("");
+$("#team").innerHTML=MEMBERS.map(m=>{const c=B.tasks.filter(t=>t.owner===m),d=c.filter(t=>t.done).length;return \`<li><span class="tx">\${m}</span><span class="tag">\${c.length?d+" of "+c.length+" tasks done":"no tasks yet"}</span></li>\`}).join("");
+drawFiles();
+$("#posts").innerHTML=B.posts.map(p=>\`<div class="post"><small>\${esc(p.by||"Someone")} · \${new Date(p.at).toLocaleString()}</small><div>\${esc(p.text).replace(/\\n/g,"<br>")}</div></div>\`).join("")||'<p class="mut">No posts yet.</p>'}
+function vote(id){const w=who();if(w)op({kind:"vote",by:w,option:id})}
+function addOpt(){const w=who();const v=$("#newopt").value.trim();if(w&&v){op({kind:"addOption",by:w,text:v});$("#newopt").value=""}}
+function addTask(){const v=$("#newtask").value.trim();if(v){op({kind:"addTask",text:v});$("#newtask").value=""}}
+function addPost(){const w=who();const v=$("#post").value.trim();if(w&&v){op({kind:"post",by:w,text:v});$("#post").value=""}}
+const fmt=b=>b>1073741824?(b/1073741824).toFixed(2)+" GB":b>1048576?(b/1048576).toFixed(1)+" MB":Math.max(1,Math.round(b/1024))+" KB";
+let F=[];
+function rvRow(x){const R=(B&&B.reviews&&B.reviews[x.id])||{};const box=(m,k)=>\`<label class="\${m===me.value?"me":""}" title="\${m}"><input type="checkbox" \${R[m]&&R[m][k]?"checked":""} \${m===me.value?"":"disabled"} onchange="review('\${x.id}','\${k}',this.checked)">\${m}</label>\`;
+const cnt=k=>MEMBERS.filter(m=>R[m]&&R[m][k]).length;
+return \`<div class="rv"><span><b>Reviewed \${cnt("r")}/\${MEMBERS.length}</b>\${MEMBERS.map(m=>box(m,"r")).join("")}</span><span><b>Approved \${cnt("a")}/\${MEMBERS.length}</b>\${MEMBERS.map(m=>box(m,"a")).join("")}</span></div>\`}
+function review(id,k,v){const w=who();if(!w){drawFiles();return}op({kind:"review",id,field:k,value:v,by:w})}
+let SP={used:0,quota:1,max:1};
+async function files(){const j=await (await fetch("/api/files")).json();F=j.files;SP=j;drawFiles();$("#space").textContent="Storage used: "+fmt(j.used)+" of "+fmt(j.quota)+" shared by everyone."}
+function drawFiles(){const f=F;
+$("#files").innerHTML=f.map(x=>\`<tr><td><a href="/files/\${x.id}?view" target="_blank">\${esc(x.name)}</a><div class="mut" style="font-size:12px">\${fmt(x.size)}\${x.note?" · "+esc(x.note):""}</div>\${rvRow(x)}</td>
+<td>\${x.tag?'<span class="tag">'+esc(x.tag)+"</span>":""}</td><td>\${esc(x.by)}</td><td>\${new Date(x.at).toLocaleDateString()}</td>
+<td><a href="/files/\${x.id}">Download</a> <button class="ghost" onclick="del('\${x.id}')">Delete</button></td></tr>\`).join("")||'<tr><td colspan="5" class="mut">No files yet. Drop the first one above.</td></tr>'}
+async function del(id){if(!confirm("Delete this file for everyone?"))return;await fetch("/files/"+id,{method:"DELETE"});setTimeout(files,800)}
+async function send(list){const w=who();if(!w)return;for(const f of list){if(f.size>SP.max){alertBox(f.name+" is over 900 MB. Share it as a link in the message board instead.");continue}
+const meta={name:f.name,size:f.size,type:f.type,by:w,tag:$("#tag").value,note:$("#note").value};
+try{alertBox("Starting "+f.name);let r=await fetch("/api/up/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(meta)});let j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+const n=Math.max(1,Math.ceil(f.size/j.chunk));for(let i=0;i<n;i++){alertBox("Uploading "+f.name+": "+Math.round(100*i/n)+"%");
+let ok=false;for(let t=0;t<3&&!ok;t++){const pr=await fetch("/api/up/"+j.id+"/"+i,{method:"PUT",body:f.slice(i*j.chunk,(i+1)*j.chunk)});ok=pr.ok}if(!ok)throw new Error("part "+(i+1)+" of "+n+" failed")}
+r=await fetch("/api/up/"+j.id+"/done",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...meta,chunks:n})});if(!r.ok)throw new Error(r.status);
+alertBox("Uploaded "+f.name+". It can take up to a minute to show for everyone.")}catch(e){alertBox("Upload failed: "+e.message)}}
+$("#note").value="";setTimeout(files,1500)}
+const dz=$("#drop"),pk=$("#pick");dz.onclick=()=>pk.click();pk.onchange=()=>send(pk.files);
+dz.ondragover=e=>{e.preventDefault();dz.classList.add("on")};dz.ondragleave=()=>dz.classList.remove("on");
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove("on");send(e.dataTransfer.files)};
+load();setInterval(()=>fetch("/api/board").then(r=>r.json()).then(b=>{B=b;draw()}),60000);
+</script></body></html>`;
+}

@@ -1,0 +1,8 @@
+name = "group-hub"
+main = "src/worker.js"
+compatibility_date = "2026-11-29"
+routes = [{ pattern = "*cooksdigital.net/*", zone_name = "cooksdigital.net" }]
+
+[[kv_namespaces]]
+binding = "HUB"
+id = "b058395a46154a44bf1be5eea4d9ac94"

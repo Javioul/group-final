@@ -47,6 +47,14 @@ export default {
     u = p.match(/^\/api\/up\/([a-z0-9]+)\/done$/);
     if (u && req.method === "POST") return upDone(req, env, u[1]);
     if (p === "/api/board" && req.method === "GET") return json(await board(env));
+    if (p === "/api/signal" && req.method === "GET") return json((await env.HUB.get("signal", { type: "json" })) || { text: "", updated: 0 });
+    if (p === "/api/signal" && req.method === "POST") {
+      const o = await req.json();
+      if (o.by !== "Brad") return json({ error: "Only Brad updates the archive" }, 403);
+      const v = { text: String(o.text || "").slice(0, 2000000), updated: Date.now(), by: "Brad" };
+      await env.HUB.put("signal", JSON.stringify(v));
+      return json(v);
+    }
     if (p === "/api/board" && req.method === "POST") return saveBoard(req, env);
     return new Response("Not found", { status: 404 });
   },
@@ -207,8 +215,8 @@ const CSS = `
 :root{--bg:#0f1720;--card:#16212d;--line:#24364a;--ink:#e8eef5;--mut:#93a4b8;--acc:#4fb3ff;--ok:#3ecf8e;--warn:#f5b84a}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 a{color:var(--acc)}header{padding:28px 20px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#132232,#0f1720)}
-.wrap{max-width:1100px;margin:0 auto;padding:0 20px}h1{margin:0;font-size:26px}h2{font-size:17px;margin:0 0 12px}
-.sub{color:var(--mut);margin-top:4px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px;margin:22px 0}
+.wrap{max-width:1500px;margin:0 auto;padding:0 20px}h1{margin:0;font-size:26px}h2{font-size:17px;margin:0 0 12px}
+.sub{color:var(--mut);margin-top:4px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px;margin:22px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}.wide{grid-column:1/-1}
 .count{display:flex;gap:14px;margin-top:14px;flex-wrap:wrap}.count div{background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:8px 14px;text-align:center}
 .count b{display:block;font-size:24px}.count span{color:var(--mut);font-size:12px}
@@ -224,6 +232,10 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 .post{padding:10px 0;border-bottom:1px solid var(--line)}.post small{color:var(--mut)}.mut{color:var(--mut)}
 .rv{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--mut)}.rv label{display:inline-flex;align-items:center;gap:3px;margin-left:6px}.rv input{margin:0}.rv .me{color:var(--ink);font-weight:600}
 .rx{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.rx button{background:#0b131b;border:1px solid var(--line);color:var(--ink);font-weight:400;padding:2px 9px;border-radius:20px;font-size:14px}.rx button.on{border-color:var(--acc);background:#10273b}.rx b{font-size:12px;margin-left:3px;color:var(--mut)}.rxwho{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:5px}.rxwho .mut{color:#5d6b7c}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;max-width:1500px;margin:0 auto;padding:0 20px}
+aside{position:sticky;top:0;height:100vh;padding:22px 0;display:flex;flex-direction:column}
+.sigcard{flex:1;display:flex;flex-direction:column;min-height:0}.sigcard #sig{flex:1;min-height:200px}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}aside{position:static;height:auto;padding:0 0 22px}.sigcard #sig{max-height:420px}}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 `;
 
@@ -248,7 +260,7 @@ function hubPage() {
 <div class="row" style="flex:0 0 auto;margin:0"><select id="me"><option value="">Pick your name</option>${MEMBERS.map((m) => `<option>${m}</option>`).join("")}</select>
 <a href="https://github.com/Javioul/group-final" target="_blank" rel="noopener"><button class="ghost">Code on GitHub</button></a>
 </div></div></header>
-<main class="wrap"><div class="grid">
+<div class="layout"><main><div class="grid">
 <section class="card wide"><h2>Official deadline: Friday, December 11, 2026, at 5 PM Eastern</h2>
 <div class="time">${STEPS.map((x, i) => `<div class="${i === STEPS.length - 1 ? "last" : ""}"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("")}</div>
 <p class="mut" style="margin-bottom:0">The first four dates are suggested group deadlines. The last one is the course deadline.</p></section>
@@ -274,7 +286,7 @@ ${DUTIES.map((d) => `<tr><td>${d[0]}</td><td>${d[1]}</td></tr>`).join("")}</tbod
 
 <section class="card wide"><h2>Shared documents</h2>
 <div class="drop" id="drop">Drop files here or click to choose (up to 900 MB each)<input type="file" id="pick" multiple hidden></div>
-<div class="row"><select id="tag"><option value="">Type</option><option>Research</option><option>Excel</option><option>Word</option><option>PowerPoint</option><option>Recording</option><option>Screenshots</option><option>Other</option></select>
+<div class="row"><select id="tag"><option value="">Type</option><option>Research</option><option>Excel</option><option>Word</option><option>PowerPoint</option><option>Recording</option><option>Screenshots</option><option>Signal</option><option>Other</option></select>
 <input id="note" placeholder="Short note (optional)"></div><p id="upmsg" class="mut"></p><p id="space" class="mut" style="font-size:12px;margin:0 0 6px"></p>
 <p class="mut" style="font-size:13px;margin:4px 0 8px">Under each file, check Reviewed and Approved for your name. Pick your name at the top first.</p>
 <table><thead><tr><th>File</th><th>Type</th><th>From</th><th>Added</th><th></th></tr></thead><tbody id="files"><tr><td colspan="5" class="mut">Loading</td></tr></tbody></table></section>
@@ -292,7 +304,17 @@ ${["Desktops", "Laptops", "Tablets", "Smartphones", "Operating system", "Product
 
 <section class="card wide"><h2>Message board</h2><textarea id="post" placeholder="Updates, questions, meeting times"></textarea>
 <div class="row"><button style="flex:0 0 auto" onclick="addPost()">Post</button></div><div id="posts"></div></section>
+
+
 </div></main>
+<aside><section class="card sigcard"><div class="top"><h2>Signal conversation</h2><span class="mut" id="sigup"></span></div>
+<p class="mut" style="margin-top:0;font-size:13px">An archive of our Signal group chat. Brad updates it from time to time, so it is not live. Screenshots uploaded with the type Signal show here too.</p>
+<input id="sigq" placeholder="Search the archive" style="width:100%;margin-bottom:8px" oninput="drawSig()">
+<div id="sig" style="white-space:pre-wrap;overflow:auto;background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:14px"></div>
+<div id="sigshots" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"></div>
+<div id="sigedit" style="display:none;margin-top:10px"><textarea id="sigtext" style="min-height:160px" placeholder="Paste the whole Signal conversation here. This replaces the archive."></textarea>
+<div class="row"><button style="flex:0 0 auto" onclick="saveSig()">Save archive</button><span class="mut" id="sigmsg" style="align-self:center"></span></div></div>
+<div class="row" id="sigbtn" style="display:none"><button class="ghost" style="flex:0 0 auto" onclick="openSig()">Update archive</button></div></section></aside></div>
 <script>
 const MEMBERS=${JSON.stringify(MEMBERS)},DUE=new Date(${JSON.stringify(DUE)});
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -331,7 +353,7 @@ const cnt=k=>MEMBERS.filter(m=>R[m]&&R[m][k]).length;
 return \`<div class="rv"><span><b>Reviewed \${cnt("r")}/\${MEMBERS.length}</b>\${MEMBERS.map(m=>box(m,"r")).join("")}</span><span><b>Approved \${cnt("a")}/\${MEMBERS.length}</b>\${MEMBERS.map(m=>box(m,"a")).join("")}</span></div>\`}
 function review(id,k,v){const w=who();if(!w){drawFiles();return}op({kind:"review",id,field:k,value:v,by:w})}
 let SP={used:0,quota:1,max:1};
-async function files(){const j=await (await fetch("/api/files")).json();F=j.files;SP=j;drawFiles();$("#space").textContent="Storage used: "+fmt(j.used)+" of "+fmt(j.quota)+" shared by everyone."}
+async function files(){const j=await (await fetch("/api/files")).json();F=j.files;SP=j;drawFiles();if(typeof drawSig==="function"&&$("#sig"))drawSig();$("#space").textContent="Storage used: "+fmt(j.used)+" of "+fmt(j.quota)+" shared by everyone."}
 function drawFiles(){const f=F;
 $("#files").innerHTML=f.map(x=>\`<tr><td><a href="/files/\${x.id}?view" target="_blank">\${esc(x.name)}</a><div class="mut" style="font-size:12px">\${fmt(x.size)}\${x.note?" · "+esc(x.note):""}</div>\${rvRow(x)}</td>
 <td>\${x.tag?'<span class="tag">'+esc(x.tag)+"</span>":""}</td><td>\${esc(x.by)}</td><td>\${new Date(x.at).toLocaleDateString()}</td>
@@ -348,6 +370,17 @@ $("#note").value="";setTimeout(files,1500)}
 const dz=$("#drop"),pk=$("#pick");dz.onclick=()=>pk.click();pk.onchange=()=>send(pk.files);
 dz.ondragover=e=>{e.preventDefault();dz.classList.add("on")};dz.ondragleave=()=>dz.classList.remove("on");
 dz.ondrop=e=>{e.preventDefault();dz.classList.remove("on");send(e.dataTransfer.files)};
+let SIG={text:"",updated:0};
+async function loadSig(){SIG=await (await fetch("/api/signal")).json();drawSig()}
+function drawSig(){$("#sigbtn").style.display=me.value==="Brad"?"flex":"none";
+$("#sigup").textContent=SIG.updated?"Last updated "+new Date(SIG.updated).toLocaleString():"Not added yet";
+const q=$("#sigq").value.trim().toLowerCase();let lines=(SIG.text||"").split("\\n").map(l=>l.replace(/^\\s*\\[[^\\]]*\\d[^\\]]*\\]\\s*/,"")).filter(l=>!/^[\\d\\/ ,.:APMapm-]*\\d:\\d\\d[\\d\\/ ,.:APMapm-]*$/.test(l));if(q)lines=lines.filter(l=>l.toLowerCase().includes(q));
+$("#sig").innerHTML=SIG.text?(lines.length?lines.map(esc).join("\\n"):'<span class="mut">No lines match.</span>'):'<span class="mut">Nothing archived yet.</span>';
+$("#sigshots").innerHTML=(F||[]).filter(x=>x.tag==="Signal").map(x=>/^image\\//.test(x.type||"")?\`<a href="/files/\${x.id}?view" target="_blank"><img src="/files/\${x.id}?view" alt="\${esc(x.name)}" style="height:120px;border-radius:8px;border:1px solid var(--line)"></a>\`:\`<a href="/files/\${x.id}?view" target="_blank">\${esc(x.name)}</a>\`).join("")}
+function openSig(){$("#sigedit").style.display="block";$("#sigtext").value=SIG.text||"";$("#sigtext").focus()}
+async function saveSig(){const r=await fetch("/api/signal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:me.value,text:$("#sigtext").value})});const j=await r.json();
+if(r.ok){SIG=j;$("#sigedit").style.display="none";drawSig()}else $("#sigmsg").textContent=j.error||"Save failed"}
+loadSig();me.addEventListener("change",drawSig);
 load();setInterval(()=>fetch("/api/board").then(r=>r.json()).then(b=>{B=b;draw()}),60000);
 </script></body></html>`;
 }

@@ -254,8 +254,8 @@ aside{position:sticky;top:0;height:100vh;padding:22px 0;display:flex;flex-direct
 .cal .dh{text-align:center;font-size:12px;line-height:1.2;padding:4px 0;color:var(--mut);cursor:pointer;border-radius:6px}.cal .dh b{display:block;color:var(--ink);font-size:14px}.cal .dh:hover{background:#10273b}
 .cal .hl{font-size:11px;color:var(--mut);text-align:right;padding-right:6px;line-height:26px}
 .cal .c{height:26px;border-radius:4px;background:#13301f;border:1px solid #1d4a31;cursor:pointer;touch-action:none;display:flex;gap:1px;padding:2px;overflow:hidden}
-.cal .c.some{background:#0b131b;border-color:var(--line)}.cal .c.mine{outline:2px solid #fff;outline-offset:-2px}.cal .c.past{opacity:.25;cursor:default}
-.cal .c i{flex:1;border-radius:2px}.calkey{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:8px}.calkey span{display:inline-flex;align-items:center;gap:5px}.calkey em{width:12px;height:12px;border-radius:3px;display:inline-block}
+.cal .c.some{background:#f4a3a3;border-color:#e57373}.cal .c.mine{outline:3px solid #fff;outline-offset:-3px}.cal .c.past{opacity:.25;cursor:default}
+.cal .c{align-items:center;justify-content:center}.cal .c i{font-style:normal;font-weight:700;font-size:10px;line-height:1;color:#5a1018}.calkey{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:8px}.calkey span{display:inline-flex;align-items:center;gap:5px}.calkey em{width:12px;height:12px;border-radius:3px;display:inline-block}
 .best{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.best span{background:#13301f;border:1px solid #1d4a31;border-radius:20px;padding:2px 10px;font-size:13px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 `;
@@ -287,7 +287,7 @@ function hubPage() {
 <p class="mut" style="margin-bottom:0">The first four dates are suggested group deadlines. The last one is the course deadline.</p></section>
 
 <section class="card wide"><div class="top"><h2>When are you busy?</h2><span class="mut" id="calmsg" style="font-size:13px"></span></div>
-<p class="mut" style="margin:0">Pick your name at the top, then tap or drag across the hours you <b>cannot</b> meet. Tap a busy block again to clear it. Tap a day to block the whole day. Green means everyone is free. All times are Eastern.</p>
+<p class="mut" style="margin:0">Pick your name at the top, then tap or drag across the hours you <b>cannot</b> meet. Tap a busy block again to clear it. Tap a day to block the whole day. Red means someone is busy (their first initial shows in the box), and green means everyone is free. All times are Eastern.</p>
 <div class="calkey" id="calkey"></div>
 <div class="cal" id="cal"></div>
 <div style="margin-top:12px"><b style="font-size:14px">Times everyone is free</b> <span class="mut" style="font-size:13px" id="bestnote"></span><div class="best" id="best"></div></div>
@@ -419,16 +419,16 @@ function busyAt(k){return MEMBERS.filter(n=>(CAL[n]||[]).includes(k))}
 function drawCal(){const now=etNow(),mine=new Set(CAL[me.value]||[]);let h='<div></div>';
 CDAYS.forEach(d=>{const dt=new Date(2026,11,d);h+='<div class="dh" data-day="'+d+'" title="Block or clear the whole day">'+dt.toLocaleDateString("en-US",{weekday:"short"})+'<b>'+d+'</b></div>'});
 CHRS.forEach(hr=>{h+='<div class="hl">'+hl(hr)+'</div>';CDAYS.forEach(d=>{const k=ck(d,hr),b=busyAt(k),past=k<now;
-h+='<div class="c'+(b.length?" some":"")+(mine.has(k)?" mine":"")+(past?" past":"")+'" data-k="'+k+'" title="'+esc(new Date(2026,11,d).toLocaleDateString("en-US",{weekday:"long",month:"short",day:"numeric"})+", "+hl(hr)+": "+(b.length?"busy: "+b.join(", "):"everyone free"))+'">'+b.map(n=>'<i style="background:'+CALC[n]+'"></i>').join("")+'</div>'})});
+h+='<div class="c'+(b.length?" some":"")+(mine.has(k)?" mine":"")+(past?" past":"")+'" data-k="'+k+'" title="'+esc(new Date(2026,11,d).toLocaleDateString("en-US",{weekday:"long",month:"short",day:"numeric"})+", "+hl(hr)+": "+(b.length?"busy: "+b.join(", "):"everyone free"))+'">'+b.map(n=>'<i>'+n[0]+'</i>').join("")+'</div>'})});
 $("#cal").innerHTML=h;
-$("#calkey").innerHTML=MEMBERS.map(n=>{const c=(CAL[n]||[]).length;return '<span style="'+(c?"":"color:#5d6b7c")+'"><em style="background:'+(c?CALC[n]:"#2a3a4c")+'"></em>'+n+(c?"":" (not filled in yet)")+'</span>'}).join("");
+$("#calkey").innerHTML=MEMBERS.map(n=>{const c=(CAL[n]||[]).length;return '<span style="'+(c?"":"color:#5d6b7c")+'"><em style="background:'+(c?"#f4a3a3":"#2a3a4c")+';border:1px solid '+(c?"#e57373":"#2a3a4c")+';width:auto;height:auto;padding:0 4px;font-style:normal;font-size:11px;font-weight:700;color:#5a1018">'+n[0]+'</em>'+n+(c?"":" (not filled in yet)")+'</span>'}).join("");
 const filled=MEMBERS.filter(n=>(CAL[n]||[]).length);const free=[];CDAYS.forEach(d=>CHRS.forEach(hr=>{const k=ck(d,hr);if(k>=now&&!busyAt(k).length)free.push([d,hr])}));
 const runs=[];free.forEach(([d,hr])=>{const r=runs[runs.length-1];if(r&&r.d===d&&r.e===hr)r.e=hr+1;else runs.push({d,s:hr,e:hr+1})});
 const good=runs.filter(r=>r.e-r.s>=1).sort((a,b)=>(b.e-b.s)-(a.e-a.s)||a.d-b.d||a.s-b.s).slice(0,8).sort((a,b)=>a.d-b.d||a.s-b.s);
 $("#bestnote").textContent=filled.length<MEMBERS.length?"(waiting on "+MEMBERS.filter(n=>!filled.includes(n)).join(", ")+")":"";
 $("#best").innerHTML=filled.length?good.map(r=>'<span>'+new Date(2026,11,r.d).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})+", "+hl(r.s)+" to "+(r.e===24?"midnight":hl(r.e))+'</span>').join("")||'<span style="background:#3a1d1d;border-color:#5a2a2a">No shared free time yet</span>':""}
 function paint(el){const k=el.dataset.k;if(!k||el.classList.contains("past")||drag.seen.has(k))return;drag.seen.add(k);const L=CAL[me.value]=CAL[me.value]||[];const i=L.indexOf(k);
-if(drag.add&&i<0)L.push(k);if(!drag.add&&i>=0)L.splice(i,1);el.classList.toggle("mine",drag.add);const b=busyAt(k);el.classList.toggle("some",b.length>0);el.innerHTML=b.map(n=>'<i style="background:'+CALC[n]+'"></i>').join("")}
+if(drag.add&&i<0)L.push(k);if(!drag.add&&i>=0)L.splice(i,1);el.classList.toggle("mine",drag.add);const b=busyAt(k);el.classList.toggle("some",b.length>0);el.innerHTML=b.map(n=>'<i>'+n[0]+'</i>').join("")}
 async function calSave(add,remove,clear){$("#calmsg").textContent="Saving...";try{const r=await fetch("/api/cal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:me.value,add,remove,clear})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);CAL=j;$("#calmsg").textContent="Saved";}catch(e){$("#calmsg").textContent="Not saved: "+e.message}drawCal()}
 const calEl=$("#cal");
 calEl.addEventListener("pointerdown",e=>{const day=e.target.closest(".dh");if(day){const w=who();if(!w)return;const now=etNow(),ks=CHRS.map(h=>ck(+day.dataset.day,h)).filter(k=>k>=now),L=CAL[w]||[];const all=ks.every(k=>L.includes(k));CAL[w]=all?L.filter(k=>!ks.includes(k)):[...new Set(L.concat(ks))];drawCal();calSave(all?[]:ks,all?ks:[]);return}

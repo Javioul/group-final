@@ -55,6 +55,20 @@ export default {
       await env.HUB.put("signal", JSON.stringify(v));
       return json(v);
     }
+    if (p === "/api/cal" && req.method === "GET") return json((await env.HUB.get("cal", { type: "json" })) || {});
+    if (p === "/api/cal" && req.method === "POST") {
+      const o = await req.json();
+      if (!MEMBERS.includes(o.by)) return json({ error: "Pick your name first" }, 400);
+      const ok = (k) => typeof k === "string" && /^2026-12-(0[3-9]|1[01])T([01][0-9]|2[0-3])$/.test(k);
+      const c = (await env.HUB.get("cal", { type: "json" })) || {};
+      const set = new Set(c[o.by] || []);
+      for (const k of (o.add || []).filter(ok)) set.add(k);
+      for (const k of (o.remove || []).filter(ok)) set.delete(k);
+      if (o.clear) set.clear();
+      c[o.by] = [...set].sort();
+      await env.HUB.put("cal", JSON.stringify(c));
+      return json(c);
+    }
     if (p === "/api/board" && req.method === "POST") return saveBoard(req, env);
     return new Response("Not found", { status: 404 });
   },
@@ -236,6 +250,13 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 aside{position:sticky;top:0;height:100vh;padding:22px 0;display:flex;flex-direction:column}
 .sigcard{flex:1;display:flex;flex-direction:column;min-height:0}.sigcard #sig{flex:1;min-height:200px}
 @media(max-width:1000px){.layout{grid-template-columns:1fr}aside{position:static;height:auto;padding:0 0 22px}.sigcard #sig{max-height:420px}}
+.cal{display:grid;grid-template-columns:46px repeat(9,minmax(30px,1fr));gap:2px;user-select:none;-webkit-user-select:none;margin-top:10px}
+.cal .dh{text-align:center;font-size:12px;line-height:1.2;padding:4px 0;color:var(--mut);cursor:pointer;border-radius:6px}.cal .dh b{display:block;color:var(--ink);font-size:14px}.cal .dh:hover{background:#10273b}
+.cal .hl{font-size:11px;color:var(--mut);text-align:right;padding-right:6px;line-height:26px}
+.cal .c{height:26px;border-radius:4px;background:#13301f;border:1px solid #1d4a31;cursor:pointer;touch-action:none;display:flex;gap:1px;padding:2px;overflow:hidden}
+.cal .c.some{background:#0b131b;border-color:var(--line)}.cal .c.mine{outline:2px solid #fff;outline-offset:-2px}.cal .c.past{opacity:.25;cursor:default}
+.cal .c i{flex:1;border-radius:2px}.calkey{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:8px}.calkey span{display:inline-flex;align-items:center;gap:5px}.calkey em{width:12px;height:12px;border-radius:3px;display:inline-block}
+.best{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.best span{background:#13301f;border:1px solid #1d4a31;border-radius:20px;padding:2px 10px;font-size:13px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 `;
 
@@ -264,6 +285,13 @@ function hubPage() {
 <section class="card wide"><h2>Official deadline: Friday, December 11, 2026, at 5 PM Eastern</h2>
 <div class="time">${STEPS.map((x, i) => `<div class="${i === STEPS.length - 1 ? "last" : ""}"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("")}</div>
 <p class="mut" style="margin-bottom:0">The first four dates are suggested group deadlines. The last one is the course deadline.</p></section>
+
+<section class="card wide"><div class="top"><h2>When are you busy?</h2><span class="mut" id="calmsg" style="font-size:13px"></span></div>
+<p class="mut" style="margin:0">Pick your name at the top, then tap or drag across the hours you <b>cannot</b> meet. Tap a busy block again to clear it. Tap a day to block the whole day. Green means everyone is free. All times are Eastern.</p>
+<div class="calkey" id="calkey"></div>
+<div class="cal" id="cal"></div>
+<div style="margin-top:12px"><b style="font-size:14px">Times everyone is free</b> <span class="mut" style="font-size:13px" id="bestnote"></span><div class="best" id="best"></div></div>
+<div class="row"><button class="ghost" style="flex:0 0 auto" onclick="calClear()">Clear all my busy times</button></div></section>
 
 <section class="card"><h2>Our business</h2>
 <p style="font-size:22px;font-weight:700;margin:4px 0 2px">Fresh Press Dry Cleaners</p>
@@ -381,6 +409,35 @@ function openSig(){$("#sigedit").style.display="block";$("#sigtext").value=SIG.t
 async function saveSig(){const r=await fetch("/api/signal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:me.value,text:$("#sigtext").value})});const j=await r.json();
 if(r.ok){SIG=j;$("#sigedit").style.display="none";drawSig()}else $("#sigmsg").textContent=j.error||"Save failed"}
 loadSig();me.addEventListener("change",drawSig);
+const CALC={Brad:"#4fb3ff",Zekeo:"#f5b84a",Corey:"#3ecf8e",Semone:"#ff7aa8",Vishnu:"#b18cff"};
+const CDAYS=[3,4,5,6,7,8,9,10,11],CHRS=[];for(let h=8;h<24;h++)CHRS.push(h);
+let CAL={},drag=null;
+const ck=(d,h)=>"2026-12-"+String(d).padStart(2,"0")+"T"+String(h).padStart(2,"0");
+const hl=h=>(h%12||12)+(h<12?" AM":" PM");
+function etNow(){const p={};new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hour12:false}).formatToParts(new Date()).forEach(x=>p[x.type]=x.value);return p.year+"-"+p.month+"-"+p.day+"T"+String(+p.hour%24).padStart(2,"0")}
+function busyAt(k){return MEMBERS.filter(n=>(CAL[n]||[]).includes(k))}
+function drawCal(){const now=etNow(),mine=new Set(CAL[me.value]||[]);let h='<div></div>';
+CDAYS.forEach(d=>{const dt=new Date(2026,11,d);h+='<div class="dh" data-day="'+d+'" title="Block or clear the whole day">'+dt.toLocaleDateString("en-US",{weekday:"short"})+'<b>'+d+'</b></div>'});
+CHRS.forEach(hr=>{h+='<div class="hl">'+hl(hr)+'</div>';CDAYS.forEach(d=>{const k=ck(d,hr),b=busyAt(k),past=k<now;
+h+='<div class="c'+(b.length?" some":"")+(mine.has(k)?" mine":"")+(past?" past":"")+'" data-k="'+k+'" title="'+esc(new Date(2026,11,d).toLocaleDateString("en-US",{weekday:"long",month:"short",day:"numeric"})+", "+hl(hr)+": "+(b.length?"busy: "+b.join(", "):"everyone free"))+'">'+b.map(n=>'<i style="background:'+CALC[n]+'"></i>').join("")+'</div>'})});
+$("#cal").innerHTML=h;
+$("#calkey").innerHTML=MEMBERS.map(n=>{const c=(CAL[n]||[]).length;return '<span style="'+(c?"":"color:#5d6b7c")+'"><em style="background:'+(c?CALC[n]:"#2a3a4c")+'"></em>'+n+(c?"":" (not filled in yet)")+'</span>'}).join("");
+const filled=MEMBERS.filter(n=>(CAL[n]||[]).length);const free=[];CDAYS.forEach(d=>CHRS.forEach(hr=>{const k=ck(d,hr);if(k>=now&&!busyAt(k).length)free.push([d,hr])}));
+const runs=[];free.forEach(([d,hr])=>{const r=runs[runs.length-1];if(r&&r.d===d&&r.e===hr)r.e=hr+1;else runs.push({d,s:hr,e:hr+1})});
+const good=runs.filter(r=>r.e-r.s>=1).sort((a,b)=>(b.e-b.s)-(a.e-a.s)||a.d-b.d||a.s-b.s).slice(0,8).sort((a,b)=>a.d-b.d||a.s-b.s);
+$("#bestnote").textContent=filled.length<MEMBERS.length?"(waiting on "+MEMBERS.filter(n=>!filled.includes(n)).join(", ")+")":"";
+$("#best").innerHTML=filled.length?good.map(r=>'<span>'+new Date(2026,11,r.d).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})+", "+hl(r.s)+" to "+(r.e===24?"midnight":hl(r.e))+'</span>').join("")||'<span style="background:#3a1d1d;border-color:#5a2a2a">No shared free time yet</span>':""}
+function paint(el){const k=el.dataset.k;if(!k||el.classList.contains("past")||drag.seen.has(k))return;drag.seen.add(k);const L=CAL[me.value]=CAL[me.value]||[];const i=L.indexOf(k);
+if(drag.add&&i<0)L.push(k);if(!drag.add&&i>=0)L.splice(i,1);el.classList.toggle("mine",drag.add);const b=busyAt(k);el.classList.toggle("some",b.length>0);el.innerHTML=b.map(n=>'<i style="background:'+CALC[n]+'"></i>').join("")}
+async function calSave(add,remove,clear){$("#calmsg").textContent="Saving...";try{const r=await fetch("/api/cal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:me.value,add,remove,clear})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);CAL=j;$("#calmsg").textContent="Saved";}catch(e){$("#calmsg").textContent="Not saved: "+e.message}drawCal()}
+const calEl=$("#cal");
+calEl.addEventListener("pointerdown",e=>{const day=e.target.closest(".dh");if(day){const w=who();if(!w)return;const now=etNow(),ks=CHRS.map(h=>ck(+day.dataset.day,h)).filter(k=>k>=now),L=CAL[w]||[];const all=ks.every(k=>L.includes(k));CAL[w]=all?L.filter(k=>!ks.includes(k)):[...new Set(L.concat(ks))];drawCal();calSave(all?[]:ks,all?ks:[]);return}
+const c=e.target.closest(".c");if(!c||c.classList.contains("past"))return;const w=who();if(!w)return;e.preventDefault();drag={add:!(CAL[w]||[]).includes(c.dataset.k),seen:new Set()};paint(c)});
+window.addEventListener("pointermove",e=>{if(!drag)return;const el=document.elementFromPoint(e.clientX,e.clientY);const c=el&&el.closest&&el.closest(".c");if(c&&calEl.contains(c))paint(c)});
+window.addEventListener("pointerup",()=>{if(!drag)return;const ks=[...drag.seen],add=drag.add;drag=null;if(ks.length)calSave(add?ks:[],add?[]:ks);else drawCal()});
+function calClear(){const w=who();if(!w)return;if(!confirm("Clear all of your busy times?"))return;CAL[w]=[];drawCal();calSave([],[],true)}
+async function loadCal(){if(drag)return;try{CAL=await (await fetch("/api/cal",{cache:"no-store"})).json()}catch(e){}drawCal()}
+loadCal();setInterval(loadCal,30000);me.addEventListener("change",drawCal);
 load();setInterval(()=>fetch("/api/board").then(r=>r.json()).then(b=>{B=b;draw()}),60000);
 </script></body></html>`;
 }

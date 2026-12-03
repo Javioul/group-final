@@ -1,4 +1,6 @@
-# HuddleCode
+# WhenHuddle
+
+Live at https://whenhuddle.com (huddlewhen.com redirects there). The Worker and database are still named `huddlecode`.
 
 A standalone scheduling site built from the group hub availability calendar. Anyone can make a group and get a 6 character code. Anyone with the code can join, add their name, and tap or drag across the hours they are busy. Green hours are free for everyone, and the best times are listed under the calendar.
 

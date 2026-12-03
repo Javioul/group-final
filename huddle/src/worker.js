@@ -1,8 +1,9 @@
-// HuddleCode: find a time that works for everyone. Cloudflare Worker.
+// WhenHuddle: find a time that works for everyone. Cloudflare Worker.
 // Binding: DB (D1 database). Tables are created on first use, so no setup step is needed.
 // Anyone can create a group and get a 6 character code. Anyone with the code can join.
 
-const BRAND = "HuddleCode";
+const BRAND = "WhenHuddle";
+const HOME = "whenhuddle.com"; // other domains (like huddlewhen.com) redirect here
 const ALPHABET = "23456789ABCDEF"; // hex digits without 0 and 1. Letters O, I and L never appear in hex.
 const CODE_RE = /^[2-9A-F]{6}$/;
 const MAX_DAYS = 62;
@@ -179,7 +180,10 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname;
-    if (url.hostname.startsWith("www.")) return Response.redirect("https://" + url.hostname.slice(4) + p + url.search, 301);
+    const host = url.hostname.replace(/^www\./, "");
+    if (host !== url.hostname || (host.endsWith(".com") && host !== HOME)) {
+      return Response.redirect("https://" + (host.endsWith(".com") ? HOME : host) + p + url.search, 301);
+    }
     if (p.startsWith("/api/")) {
       try { return await api(req, env, p); } catch (e) { return bad("Something went wrong: " + e.message, 500); }
     }

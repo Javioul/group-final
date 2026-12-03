@@ -4,8 +4,8 @@
 
 const BRAND = "WhenHuddle";
 const HOME = "whenhuddle.com"; // other domains (like huddlewhen.com) redirect here
-const ALPHABET = "23456789ABCDEF"; // hex digits without 0 and 1. Letters O, I and L never appear in hex.
-const CODE_RE = /^[2-9A-F]{4}$/;
+const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 31 characters: no 0, 1, I, L or O, so nothing looks alike
+const CODE_RE = /^[2-9A-HJKMNP-Z]{4}$/;
 const MAX_DAYS = 62;
 const MAX_MEMBERS = 60;
 const KEEP_DAYS = 60; // a group is deleted this many days after its last date
@@ -17,9 +17,13 @@ const bad = (m, s = 400) => json({ error: m }, s);
 export const normCode = (s) => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
 
 function newCode() {
-  const b = new Uint8Array(4);
-  crypto.getRandomValues(b);
-  return [...b].map((x) => ALPHABET[x % ALPHABET.length]).join("");
+  let out = "";
+  while (out.length < 4) {
+    const b = new Uint8Array(8);
+    crypto.getRandomValues(b);
+    for (const x of b) if (x < 248 && out.length < 4) out += ALPHABET[x % 31]; // 248 = 8 x 31, so every character is equally likely
+  }
+  return out;
 }
 function newId(n = 10) {
   const b = new Uint8Array(n);
@@ -353,8 +357,8 @@ const s=store.get(),codes=Object.keys(s).sort((a,b)=>(s[b].seen||0)-(s[a].seen||
 $("#recent").classList.toggle("hide",!codes.length);$("#recentlist").innerHTML=codes.map(c=>'<button type="button" data-c="'+c+'">'+esc(s[c].title||pretty(c))+' <span class="mut">'+pretty(c)+"</span></button>").join("")}
 $("#recentlist").onclick=e=>{const b=e.target.closest("button");if(b)go(b.dataset.c)};
 $("#jcode").addEventListener("input",e=>{const v=norm(e.target.value);const badc=v.split("").filter(c=>!ALPHA.includes(c));
-$("#jerr").textContent=badc.length?(badc.some(c=>"O0IL1".includes(c))?"Codes never use O, 0, I, 1 or L. Check the letter or number again.":"Codes only use 2 to 9 and A to F."):"";e.target.value=v.slice(0,4)});
-$("#joinform").onsubmit=async e=>{e.preventDefault();const c=norm($("#jcode").value);if(!/^[2-9A-F]{4}$/.test(c)){$("#jerr").textContent="Codes are 4 characters, using 2 to 9 and A to F.";return}
+$("#jerr").textContent=badc.length?(badc.some(c=>"O0IL1".includes(c))?"Codes never use O, 0, I, 1 or L. Check the letter or number again.":"Codes only use letters and the numbers 2 to 9."):"";e.target.value=v.slice(0,4)});
+$("#joinform").onsubmit=async e=>{e.preventDefault();const c=norm($("#jcode").value);if(!/^[2-9A-HJKMNP-Z]{4}$/.test(c)){$("#jerr").textContent="Codes are 4 characters: letters and the numbers 2 to 9.";return}
 $("#jbtn").disabled=true;try{await call("/api/groups/"+c);go(c)}catch(x){$("#jerr").textContent=x.message}$("#jbtn").disabled=false};
 $("#quick").onclick=e=>{const b=e.target.closest("button");if(!b)return;const s=$("#nstart").value||todayIn(myTz).day;$("#nstart").value=s;$("#nend").value=addDays(s,+b.dataset.d-1)};
 $("#nstart").onchange=()=>{const s=$("#nstart").value,e=$("#nend").value;if(s&&(!e||e<s))$("#nend").value=addDays(s,6)};
@@ -373,7 +377,7 @@ function initials(){const m={},used={};G.members.forEach(x=>{const w=x.name.trim
 let INI={};
 function busyAt(k){return G.members.filter(m=>(G.busy[m.id]||[]).includes(k))}
 async function route(){clearInterval(poll);const c=norm(location.pathname.slice(1));
-if(!/^[2-9A-F]{4}$/.test(c)){showHome();return}
+if(!/^[2-9A-HJKMNP-Z]{4}$/.test(c)){showHome();return}
 CODE=c;ME=mine(c).id||"";$("#home").classList.add("hide");$("#group").classList.remove("hide");$("#hdr").innerHTML='<a href="/" class="small">Home</a>';
 try{G=await call("/api/groups/"+c)}catch(x){history.replaceState({},"","/");showHome(x.message);return}
 if(ME&&!G.members.some(m=>m.id===ME)){ME="";remember(c,{id:""})}

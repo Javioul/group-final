@@ -6,7 +6,7 @@ A standalone scheduling site built from the group hub availability calendar. Any
 
 ## Codes
 
-Codes use only 2 to 9 and A to F (hex digits without 0 and 1). The letters O, I and L are never part of hex, so codes avoid every character that looks alike. That gives 14 characters and 38,416 codes. Input is not case sensitive and spaces are ignored, so `7fc3` and `7FC3` are the same group.
+Codes are 4 characters from 2 to 9 and every letter except I, L and O (no 0 or 1 either), so no two characters look alike. That gives 31 characters and 923,521 codes. Input is not case sensitive and spaces are ignored, so `7fc3` and `7FC3` are the same group.
 
 ## How it runs
 
@@ -16,4 +16,4 @@ The person who makes a group gets a private admin key saved in their browser. It
 
 ## Deploy
 
-`npx wrangler d1 create huddlecode`, put the id in `wrangler.toml`, then `npx wrangler deploy`.
+`npx wrangler deploy` (the D1 database and custom domains are already set in `wrangler.toml`). Or paste `src/worker.js` into the Cloudflare dashboard editor for the `huddlecode` Worker and click Deploy.

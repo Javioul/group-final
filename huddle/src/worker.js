@@ -45,6 +45,7 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS members (code TEXT, id TEXT, name TEXT, created INTEGER, PRIMARY KEY (code, id))"),
     db.prepare("CREATE TABLE IF NOT EXISTS busy (code TEXT, member TEXT, slot TEXT, PRIMARY KEY (code, member, slot))"),
   ]);
+  try { await db.prepare("ALTER TABLE members ADD COLUMN tz TEXT").run(); } catch {} // added later, ignore if it exists
   ready = true;
 }
 
@@ -66,7 +67,7 @@ async function loadGroup(db, code) {
   const g = await db.prepare("SELECT code,title,start,end,from_h,to_h,tz,created FROM groups WHERE code=?").bind(code).first();
   if (!g) return null;
   const [m, b] = await db.batch([
-    db.prepare("SELECT id,name FROM members WHERE code=? ORDER BY created").bind(code),
+    db.prepare("SELECT id,name,tz FROM members WHERE code=? ORDER BY created").bind(code),
     db.prepare("SELECT member,slot FROM busy WHERE code=?").bind(code),
   ]);
   const busy = {};
@@ -93,7 +94,7 @@ async function api(req, env, p) {
     const admin = newId(16), id = newId(), now = Date.now();
     await db.batch([
       db.prepare("INSERT INTO groups VALUES (?,?,?,?,?,?,?,?,?,?)").bind(code, s.title, s.start, s.end, s.from, s.to, s.tz, admin, now, expiresFor(s.end)),
-      db.prepare("INSERT INTO members VALUES (?,?,?,?)").bind(code, id, name, now),
+      db.prepare("INSERT INTO members (code,id,name,created,tz) VALUES (?,?,?,?,?)").bind(code, id, name, now, validTz(body.myTz) ? body.myTz : s.tz),
     ]);
     // tidy up groups that ended long ago
     const old = Math.floor(now / 1000);
@@ -119,11 +120,15 @@ async function api(req, env, p) {
     const name = clean(body.name, 30);
     if (!name) return bad("Type your name");
     const same = await db.prepare("SELECT id FROM members WHERE code=? AND lower(name)=lower(?)").bind(code, name).first();
-    if (same) return json({ id: same.id, group: await loadGroup(db, code) });
+    const mtz = validTz(body.tz) ? body.tz : null;
+    if (same) {
+      if (mtz) await db.prepare("UPDATE members SET tz=? WHERE code=? AND id=?").bind(mtz, code, same.id).run();
+      return json({ id: same.id, group: await loadGroup(db, code) });
+    }
     const n = await db.prepare("SELECT count(*) AS n FROM members WHERE code=?").bind(code).first();
     if (n.n >= MAX_MEMBERS) return bad("This group is full");
     const id = newId();
-    await db.prepare("INSERT INTO members VALUES (?,?,?,?)").bind(code, id, name, Date.now()).run();
+    await db.prepare("INSERT INTO members (code,id,name,created,tz) VALUES (?,?,?,?,?)").bind(code, id, name, Date.now(), mtz).run();
     return json({ id, group: await loadGroup(db, code) });
   }
 
@@ -244,12 +249,17 @@ button.mini{width:auto;margin:0;padding:6px 12px;font-size:14px}
 .cal{display:grid;gap:2px;user-select:none;-webkit-user-select:none}
 .cal .dh{text-align:center;font-size:12px;line-height:1.2;padding:4px 0;color:var(--mut);cursor:pointer;border-radius:6px}.cal .dh b{display:block;color:var(--ink);font-size:15px}.cal .dh:hover{background:#10273b}.cal .dh.past{opacity:.35;cursor:default}
 .cal .hl{font-size:11px;color:var(--mut);text-align:right;padding-right:6px;line-height:30px;white-space:nowrap}
-.cal .c{height:30px;border-radius:5px;background:var(--free);border:1px solid var(--freel);cursor:pointer;touch-action:none;display:flex;gap:1px;padding:2px;overflow:hidden;align-items:center;justify-content:center;flex-wrap:wrap}
+.cal .c{min-height:30px;border-radius:5px;background:var(--free);border:1px solid var(--freel);cursor:pointer;touch-action:none;display:flex;gap:1px;padding:2px;overflow:hidden;align-items:center;justify-content:center;flex-wrap:wrap}
 .cal .c.some{background:var(--bad);border-color:var(--badl)}.cal .c.mine{outline:3px solid #fff;outline-offset:-3px}.cal .c.past{opacity:.25;cursor:default}
-.cal .c i{font-style:normal;font-weight:800;font-size:10px;line-height:1;color:#5a1018}.cal .c.many i{display:none}.cal .c.many::after{content:attr(data-n);font-weight:800;font-size:12px;color:#5a1018}
+.cal .c{flex-direction:column;flex-wrap:nowrap;gap:0}.cal .c i{font-style:normal;font-weight:700;font-size:10px;line-height:1.1;color:#5a1018;max-width:100%;overflow:hidden;text-align:center;overflow-wrap:anywhere}.cal .c i.more{font-weight:800;opacity:.8}
+.cal .hl.dual{line-height:1.05;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;padding-right:5px}.cal .hl.dual b{color:var(--ink);font-size:11px}.cal .hl.dual small{font-size:9px}.cal .hl.dual .sh{color:#f5b84a}
+.tzbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-top:10px}.tzbar button{width:auto;margin:0;padding:4px 10px;font-size:13px;background:#0b131b;color:var(--ink);border:1px solid var(--line);font-weight:500}.tzbar button.on{border-color:var(--acc);background:#10273b;font-weight:700}
 .cal .gap{grid-column:1/-1;height:0}
 .best{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.best span{background:var(--free);border:1px solid var(--freel);border-radius:20px;padding:3px 11px;font-size:14px}.best span.part{background:#2c2a14;border-color:#5a5322}
 .none{background:#3a1d1d!important;border-color:#5a2a2a!important}
+.mcal{background:#0b131b;border:1px solid var(--line);border-radius:12px;padding:10px}.mhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.mhead button{padding:4px 12px;font-size:18px;line-height:1}
+.mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;user-select:none;-webkit-user-select:none;touch-action:none}.mgrid div{text-align:center;padding:9px 0;border-radius:8px;font-size:15px;cursor:pointer}
+.mgrid .wd{color:var(--mut);font-size:11px;padding:2px 0;cursor:default}.mgrid .past{opacity:.28;cursor:default}.mgrid .sel{background:#10273b;border-radius:0}.mgrid .edge{background:var(--acc);color:#04121f;font-weight:700}.mgrid .today{box-shadow:inset 0 0 0 1px var(--mut)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#0b131b;border:1px solid var(--acc);border-radius:12px;padding:10px 16px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}.toast.on{opacity:1}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(440px,92vw)}dialog::backdrop{background:#000a}
 .hide{display:none!important}
@@ -276,7 +286,10 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <form id="newform" autocomplete="off">
 <label for="ntitle">What is it for?</label><input id="ntitle" maxlength="80" placeholder="Biology project, Sam's birthday, team meeting">
 <label for="nname">Your name</label><input id="nname" maxlength="30" placeholder="First name is fine">
-<div class="row"><div><label for="nstart">First date</label><input id="nstart" type="date"></div><div><label for="nend">Last date</label><input id="nend" type="date"></div></div>
+<label>Dates <span class="mut" id="rlabel"></span></label>
+<div class="mcal"><div class="mhead"><button type="button" class="mini ghost" id="mprev" aria-label="Previous month">&#8249;</button><b id="mtitle"></b><button type="button" class="mini ghost" id="mnext" aria-label="Next month">&#8250;</button></div><div class="mgrid" id="mgrid"></div>
+<div class="mut" style="font-size:12px;margin-top:6px">Tap a first and last day, or drag across the days.</div></div>
+<input type="hidden" id="nstart"><input type="hidden" id="nend">
 <div class="chips" style="margin-top:8px" id="quick"><button type="button" data-d="7">Next 7 days</button><button type="button" data-d="14">2 weeks</button><button type="button" data-d="30">30 days</button></div>
 <div class="row"><div><label for="nfrom">Earliest time</label><select id="nfrom"></select></div><div><label for="nto">Latest time</label><select id="nto"></select></div></div>
 <label for="ntz">Time zone</label><select id="ntz"></select>
@@ -300,8 +313,9 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 
 <div class="card" style="margin:12px 0">
 <div class="ghead" style="padding:0"><h2 style="margin:0">When are you busy?</h2><span class="mut small" id="msg"></span></div>
-<p class="mut small" style="margin:4px 0 0" id="howto">Tap or drag across the hours you <b>cannot</b> make. Tap a busy hour again to clear it. Tap a date to block the whole day. Red shows who is busy (their initial is in the box). Green means everyone is free.</p>
+<p class="mut small" style="margin:4px 0 0" id="howto">Tap or drag across the hours you <b>cannot</b> make. Tap a busy hour again to clear it. Tap a date to block the whole day. Red shows who is busy, with their names in the box. Green means everyone is free.</p>
 <div class="people" id="people"></div>
+<div class="tzbar hide" id="tzbar">Hours in <button type="button" data-v="mine" id="tzmine"></button><button type="button" data-v="group" id="tzgroup"></button></div>
 <div class="calnav"><button class="mini ghost" id="prev" aria-label="Earlier dates">&#8249; Earlier</button><b id="range"></b><button class="mini ghost" id="next" aria-label="Later dates">Later &#8250;</button></div>
 <div class="cal" id="cal"></div>
 <div style="margin-top:16px"><b>Best times</b> <span class="mut small" id="bestnote"></span><div class="best" id="best"></div></div>
@@ -329,6 +343,15 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const norm=s=>String(s||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
 const pretty=c=>c;
 const hl=h=>h===24?"Midnight":h===12?"Noon":(h%12||12)+(h<12?" AM":" PM");
+function zoneOff(ms,tz){const p={};new Intl.DateTimeFormat("en-US",{timeZone:tz,hourCycle:"h23",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric"}).formatToParts(new Date(ms)).forEach(x=>p[x.type]=x.value);return Date.UTC(+p.year,p.month-1,+p.day,+p.hour%24,+p.minute)-Math.floor(ms/6e4)*6e4}
+function inZone(ms,tz){const p={};new Intl.DateTimeFormat("en-US",{timeZone:tz,hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}).formatToParts(new Date(ms)).forEach(x=>p[x.type]=x.value);return{day:p.year+"-"+p.month+"-"+p.day,h:+p.hour%24,m:+p.minute}}
+const tzShort=tz=>{try{return new Intl.DateTimeFormat("en-US",{timeZone:tz,timeZoneName:"short"}).formatToParts(new Date()).find(x=>x.type==="timeZoneName").value}catch{return tz}};
+const sameZone=(a,b)=>!a||!b||a===b||zoneOff(Date.now(),a)===zoneOff(Date.now(),b);
+const hm=(h,m,short)=>short?(h%12||12)+(m?":"+String(m).padStart(2,"0"):"")+(h<12?"a":"p"):h===12&&!m?"Noon":(h%12||12)+(m?":"+String(m).padStart(2,"0"):"")+(h<12?" AM":" PM");
+function slotMs(d,h){const g=Date.UTC(+d.slice(0,4),d.slice(5,7)-1,+d.slice(8,10),h);let t=g-zoneOff(g,G.tz);return g-zoneOff(t,G.tz)}
+function mine_(d,h){const z=inZone(slotMs(d,h),myTz);return{day:z.day,h:z.h,m:z.m,shift:z.day>d?1:z.day<d?-1:0}}
+function myLong(d,h){const z=mine_(d,h);return fmt(z.day,{weekday:"short"})+" "+hm(z.h,z.m)}
+let DIFF=false;const tzView=()=>localStorage.tzView||"mine";
 const hs=h=>h===24?"12a":(h%12||12)+(h<12?"a":"p");
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),2200)}
 async function call(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});const j=await r.json().catch(()=>({error:"Server error "+r.status}));if(!r.ok)throw new Error(j.error||r.status);return j}
@@ -351,7 +374,7 @@ $(z).innerHTML=[...new Set([tz,...ZONES])].map(x=>'<option value="'+esc(x)+'"'+(
 
 /* ---------- front page ---------- */
 function showHome(err){document.title="${BRAND}: find a time that works for everyone";$("#home").classList.remove("hide");$("#group").classList.add("hide");$("#hdr").innerHTML="";
-const t=todayIn(myTz).day;$("#nstart").value=t;$("#nend").value=addDays(t,6);fillTimes("#nfrom","#nto","#ntz",myTz,8,22);
+const t=todayIn(myTz).day;$("#nstart").value=t;$("#nend").value=addDays(t,6);MON="";mtapped=false;drawMonth();fillTimes("#nfrom","#nto","#ntz",myTz,8,22);
 if(err)$("#jerr").textContent=err;
 const s=store.get(),codes=Object.keys(s).sort((a,b)=>(s[b].seen||0)-(s[a].seen||0)).slice(0,8);
 $("#recent").classList.toggle("hide",!codes.length);$("#recentlist").innerHTML=codes.map(c=>'<button type="button" data-c="'+c+'">'+esc(s[c].title||pretty(c))+' <span class="mut">'+pretty(c)+"</span></button>").join("")}
@@ -360,10 +383,24 @@ $("#jcode").addEventListener("input",e=>{const v=norm(e.target.value);const badc
 $("#jerr").textContent=badc.length?(badc.some(c=>"O0IL1".includes(c))?"Codes never use O, 0, I, 1 or L. Check the letter or number again.":"Codes only use letters and the numbers 2 to 9."):"";e.target.value=v.slice(0,4)});
 $("#joinform").onsubmit=async e=>{e.preventDefault();const c=norm($("#jcode").value);if(!/^[2-9A-HJKMNP-Z]{4}$/.test(c)){$("#jerr").textContent="Codes are 4 characters: letters and the numbers 2 to 9.";return}
 $("#jbtn").disabled=true;try{await call("/api/groups/"+c);go(c)}catch(x){$("#jerr").textContent=x.message}$("#jbtn").disabled=false};
-$("#quick").onclick=e=>{const b=e.target.closest("button");if(!b)return;const s=$("#nstart").value||todayIn(myTz).day;$("#nstart").value=s;$("#nend").value=addDays(s,+b.dataset.d-1)};
-$("#nstart").onchange=()=>{const s=$("#nstart").value,e=$("#nend").value;if(s&&(!e||e<s))$("#nend").value=addDays(s,6)};
+$("#quick").onclick=e=>{const b=e.target.closest("button");if(!b)return;const s=$("#nstart").value||todayIn(myTz).day;$("#nstart").value=s;$("#nend").value=addDays(s,+b.dataset.d-1);mtapped=false;MON=s.slice(0,7)+"-01";drawMonth()};
+/* month calendar for picking the date range */
+let MON="",mdrag=null,mtapped=false;
+function setRange(a,b){if(b<a)[a,b]=[b,a];const max=addDays(a,${MAX_DAYS}-1);if(b>max)b=max;$("#nstart").value=a;$("#nend").value=b;drawMonth()}
+function drawMonth(){const s=$("#nstart").value,e=$("#nend").value,today=todayIn(myTz).day;if(!MON)MON=(s||today).slice(0,7)+"-01";
+$("#mtitle").textContent=fmt(MON,{month:"long",year:"numeric"});$("#mprev").disabled=MON<=today.slice(0,7)+"-01";
+let h=["S","M","T","W","T","F","S"].map(x=>'<div class="wd">'+x+"</div>").join("");const first=D(MON).getUTCDay();for(let i=0;i<first;i++)h+="<div></div>";
+for(let d=MON;d.slice(0,7)===MON.slice(0,7);d=addDays(d,1)){const c=(d<today?"past":"")+(s&&d>=s&&d<=e?" sel":"")+(d===s||d===e?" edge":"")+(d===today?" today":"");h+='<div class="'+c+'" data-d="'+d+'">'+(+d.slice(8))+"</div>"}
+$("#mgrid").innerHTML=h;const n=s&&e?Math.round((D(e)-D(s))/864e5)+1:0;$("#rlabel").textContent=n?(n===1?fmt(s,{weekday:"short",month:"short",day:"numeric"}):fmt(s,{month:"short",day:"numeric"})+" to "+fmt(e,{month:"short",day:"numeric"})+" ("+n+" days)"):""}
+const mday=el=>{const c=el&&el.closest&&el.closest("#mgrid [data-d]");return c&&!c.classList.contains("past")?c.dataset.d:null};
+$("#mgrid").addEventListener("pointerdown",ev=>{const d=mday(ev.target);if(!d)return;ev.preventDefault();const s=$("#nstart").value;
+if(mtapped&&s&&d>s){mtapped=false;setRange(s,d);return}mdrag={a:d,moved:false};setRange(d,d)});
+addEventListener("pointermove",ev=>{if(!mdrag)return;const d=mday(document.elementFromPoint(ev.clientX,ev.clientY));if(d&&d!==$("#nend").value){mdrag.moved=d!==mdrag.a;setRange(mdrag.a,d)}});
+addEventListener("pointerup",()=>{if(!mdrag)return;mtapped=!mdrag.moved;mdrag=null});
+$("#mprev").onclick=()=>{const d=D(MON);d.setUTCMonth(d.getUTCMonth()-1);MON=iso(d);drawMonth()};
+$("#mnext").onclick=()=>{const d=D(MON);d.setUTCMonth(d.getUTCMonth()+1);MON=iso(d);drawMonth()};
 $("#newform").onsubmit=async e=>{e.preventDefault();$("#nerr").textContent="";$("#nbtn").disabled=true;
-try{const j=await call("/api/groups",{title:$("#ntitle").value,name:$("#nname").value,start:$("#nstart").value,end:$("#nend").value,from:+$("#nfrom").value,to:+$("#nto").value,tz:$("#ntz").value});
+try{const j=await call("/api/groups",{title:$("#ntitle").value,name:$("#nname").value,start:$("#nstart").value,end:$("#nend").value,from:+$("#nfrom").value,to:+$("#nto").value,tz:$("#ntz").value,myTz});
 remember(j.code,{id:j.id,admin:j.admin,title:j.group.title});localStorage.lastName=$("#nname").value;G=j.group;go(j.code,true)}catch(x){$("#nerr").textContent=x.message}$("#nbtn").disabled=false};
 
 /* ---------- group page ---------- */
@@ -375,6 +412,8 @@ function days(){const n=Math.round((D(G.end)-D(G.start))/864e5)+1;return[...Arra
 const key=(d,h)=>d+"T"+String(h).padStart(2,"0");
 function initials(){const m={},used={};G.members.forEach(x=>{const w=x.name.trim().split(/\\s+/);let i=(w[0][0]+(w[1]?w[1][0]:"")).toUpperCase();if(!w[1])i=w[0][0].toUpperCase();if(used[i])i=(x.name.replace(/\\s/g,"").slice(0,2)).toUpperCase();if(used[i])i=i[0]+(Object.keys(used).length+1);used[i]=1;m[x.id]=i});return m}
 let INI={};
+const short=n=>{const w=String(n).trim().split(/\s+/);return w[0]+(w[1]?" "+w[1][0].toUpperCase()+".":"")};
+const cellNames=b=>(b.length>3?b.slice(0,2):b).map(m=>"<i>"+esc(short(m.name))+"</i>").join("")+(b.length>3?'<i class="more">+'+(b.length-2)+" more</i>":"");
 function busyAt(k){return G.members.filter(m=>(G.busy[m.id]||[]).includes(k))}
 async function route(){clearInterval(poll);const c=norm(location.pathname.slice(1));
 if(!/^[2-9A-HJKMNP-Z]{4}$/.test(c)){showHome();return}
@@ -386,21 +425,21 @@ draw();if(fresh){fresh=false;toast("Group made. Share the code "+pretty(c))}
 poll=setInterval(refresh,20000)}
 async function refresh(){if(drag||document.hidden)return;try{G=await call("/api/groups/"+CODE);draw()}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&G)refresh()});
-function draw(){INI=initials();document.title=G.title+" · ${BRAND}";$("#gtitle").textContent=G.title;$("#gcode").textContent=pretty(G.code);
+function draw(){INI=initials();DIFF=!sameZone(myTz,G.tz);$("#tzbar").classList.toggle("hide",!DIFF);$("#tzmine").textContent="Your time ("+tzShort(myTz)+")";$("#tzgroup").textContent="Group time ("+tzShort(G.tz)+")";$("#tzmine").classList.toggle("on",tzView()==="mine");$("#tzgroup").classList.toggle("on",tzView()!=="mine");document.title=G.title+" · ${BRAND}";$("#gtitle").textContent=G.title;$("#gcode").textContent=pretty(G.code);
 const span=G.start===G.end?fmt(G.start,{weekday:"short",month:"short",day:"numeric"}):fmt(G.start,{month:"short",day:"numeric"})+" to "+fmt(G.end,{month:"short",day:"numeric",year:"numeric"});
-$("#gsub").textContent=span+", "+hl(G.from)+" to "+hl(G.to)+", "+tzName(G.tz)+(myTz!==G.tz?" (times shown in the group's time zone)":"");
+$("#gsub").textContent=span+", "+hl(G.from)+" to "+hl(G.to)+", "+tzName(G.tz)+(DIFF?". You are on "+tzName(myTz)+".":"");
 $("#joinbox").classList.toggle("hide",!!ME);$("#mename").value=ME?"":(localStorage.lastName||"");
 $("#pickme").innerHTML=G.members.map(m=>'<button type="button" data-id="'+m.id+'">'+esc(m.name)+"</button>").join("");
 $("#settingsbtn").classList.toggle("hide",!mine(CODE).admin);$("#clearme").classList.toggle("hide",!ME);$("#switchme").classList.toggle("hide",!ME);
-$("#people").innerHTML=G.members.map(m=>{const n=(G.busy[m.id]||[]).length;return'<span class="'+(n?"":"no ")+(m.id===ME?"me":"")+'" title="'+(n?"Has marked busy times":"Has not marked any busy times yet")+'"><em>'+esc(INI[m.id])+"</em>"+esc(m.name)+(m.id===ME?" (you)":"")+(n?"":" · not filled in")+"</span>"}).join("")||'<span class="mut small">Nobody yet</span>';
+$("#people").innerHTML=G.members.map(m=>{const n=(G.busy[m.id]||[]).length;return'<span class="'+(n?"":"no ")+(m.id===ME?"me":"")+'" title="'+(n?"Has marked busy times":"Has not marked any busy times yet")+'"><em>'+esc(INI[m.id])+"</em>"+esc(m.name)+(m.id===ME?" (you)":"")+(m.tz&&!sameZone(m.tz,G.tz)?' <span class="mut">'+esc(tzShort(m.tz))+"</span>":"")+(n?"":" · not filled in")+"</span>"}).join("")||'<span class="mut small">Nobody yet</span>';
 drawCal();drawBest()}
 function drawCal(){const ds=days(),per=PER(),now=todayIn(G.tz),show=ds.slice(page0,page0+per),mineS=new Set(G.busy[ME]||[]);
 $("#prev").disabled=page0<=0;$("#next").disabled=page0+per>=ds.length;$("#prev").style.visibility=$("#next").style.visibility=ds.length>per?"visible":"hidden";
 $("#range").textContent=show.length>1?fmt(show[0],{month:"short",day:"numeric"})+" to "+fmt(show[show.length-1],{month:"short",day:"numeric"}):fmt(show[0],{weekday:"long",month:"short",day:"numeric"});
-const cal=$("#cal");cal.style.gridTemplateColumns="44px repeat("+show.length+",minmax(0,1fr))";
+const cal=$("#cal");cal.style.gridTemplateColumns=(DIFF?"54px":"44px")+" repeat("+show.length+",minmax(0,1fr))";
 let h="<div></div>";show.forEach(d=>{h+='<div class="dh'+(d<now.day?" past":"")+'" data-day="'+d+'" title="Block or clear the whole day">'+fmt(d,{weekday:"short"})+"<b>"+fmt(d,{day:"numeric"})+"</b></div>"});
-for(let hr=G.from;hr<G.to;hr++){h+='<div class="hl">'+hs(hr)+"</div>";show.forEach(d=>{const k=key(d,hr),b=busyAt(k),past=k<now.key;
-h+='<div class="c'+(b.length?" some":"")+(b.length>3?" many":"")+(mineS.has(k)?" mine":"")+(past?" past":"")+'" data-k="'+k+'" data-n="'+b.length+'" title="'+esc(fmt(d,{weekday:"long",month:"short",day:"numeric"})+", "+hl(hr)+": "+(b.length?"busy: "+b.map(m=>m.name).join(", "):"everyone free"))+'">'+b.map(m=>"<i>"+esc(INI[m.id])+"</i>").join("")+"</div>"})}
+for(let hr=G.from;hr<G.to;hr++){if(DIFF){const L=mine_(show[0],hr),mine=hm(L.h,L.m,1),grp=hs(hr),sh=L.shift?'<small class="sh">'+(L.shift>0?"next day":"day before")+"</small>":"";h+='<div class="hl dual" title="Your time '+hm(L.h,L.m)+", group time "+hl(hr)+'">'+(tzView()==="mine"?"<b>"+mine+"</b><small>"+grp+"</small>"+sh:"<b>"+grp+"</b><small>"+mine+"</small>"+sh)+"</div>"}else h+='<div class="hl">'+hs(hr)+"</div>";show.forEach(d=>{const k=key(d,hr),b=busyAt(k),past=k<now.key;
+h+='<div class="c'+(b.length?" some":"")+(b.length>3?" many":"")+(mineS.has(k)?" mine":"")+(past?" past":"")+'" data-k="'+k+'" data-n="'+b.length+'" title="'+esc(fmt(d,{weekday:"long",month:"short",day:"numeric"})+", "+hl(hr)+(DIFF?" (your time "+myLong(d,hr)+")":"")+": "+(b.length?"busy: "+b.map(m=>m.name).join(", "):"everyone free"))+'">'+cellNames(b)+"</div>"})}
 cal.innerHTML=h}
 function drawBest(){const now=todayIn(G.tz),ms=G.members,filled=ms.filter(m=>(G.busy[m.id]||[]).length),wait=ms.filter(m=>!(G.busy[m.id]||[]).length);
 $("#bestnote").textContent=!ms.length?"":wait.length?"(waiting on "+wait.map(m=>m.name).join(", ")+")":"";
@@ -409,11 +448,11 @@ const slots=[];days().forEach(d=>{for(let hr=G.from;hr<G.to;hr++){const k=key(d,
 const runs=n=>{const r=[];slots.filter(s=>s.n===n).forEach(s=>{const l=r[r.length-1];if(l&&l.d===s.d&&l.e===s.hr)l.e++;else r.push({d:s.d,s:s.hr,e:s.hr+1,n})});return r};
 let out=runs(0),part=false;if(!out.length&&ms.length>2){const lo=Math.min(...slots.map(s=>s.n));out=runs(lo);part=true}
 const top=out.sort((a,b)=>(b.e-b.s)-(a.e-a.s)||a.d.localeCompare(b.d)||a.s-b.s).slice(0,6).sort((a,b)=>a.d.localeCompare(b.d)||a.s-b.s);
-const lab=r=>fmt(r.d,{weekday:"short",month:"short",day:"numeric"})+", "+hl(r.s)+" to "+hl(r.e);
+const lab=r=>{const g=fmt(r.d,{weekday:"short",month:"short",day:"numeric"})+", "+hl(r.s)+" to "+hl(r.e);if(!DIFF)return g;const a=mine_(r.d,r.s),z=mine_(r.d,r.e-1),y=fmt(a.day,{weekday:"short",month:"short",day:"numeric"})+", "+hm(a.h,a.m)+" to "+hm((z.h+1)%24,z.m)+" "+tzShort(myTz);return tzView()==="mine"?y+'<small class="mut"> · '+hl(r.s)+" to "+hl(r.e)+" "+tzShort(G.tz)+"</small>":g+" "+tzShort(G.tz)+'<small class="mut"> · '+y+"</small>"};
 $("#best").innerHTML=top.length?(part?'<span class="mut small" style="background:none;border:0;padding:0;width:100%">No time works for everyone. These have the fewest people busy ('+top[0].n+"):</span>":"")+top.map(r=>'<span class="'+(part?"part":"")+'">'+lab(r)+"</span>").join(""):'<span class="none">No shared free time yet</span>'}
 
 function paint(el){const k=el.dataset.k;if(!k||el.classList.contains("past")||drag.seen.has(k))return;drag.seen.add(k);const L=G.busy[ME]=G.busy[ME]||[];const i=L.indexOf(k);
-if(drag.add&&i<0)L.push(k);if(!drag.add&&i>=0)L.splice(i,1);el.classList.toggle("mine",drag.add);const b=busyAt(k);el.classList.toggle("some",b.length>0);el.classList.toggle("many",b.length>3);el.dataset.n=b.length;el.innerHTML=b.map(m=>"<i>"+esc(INI[m.id])+"</i>").join("")}
+if(drag.add&&i<0)L.push(k);if(!drag.add&&i>=0)L.splice(i,1);el.classList.toggle("mine",drag.add);const b=busyAt(k);el.classList.toggle("some",b.length>0);el.classList.toggle("many",b.length>3);el.dataset.n=b.length;el.innerHTML=cellNames(b)}
 function needMe(){if(ME)return true;$("#joinbox").classList.remove("hide");$("#joinbox").scrollIntoView({behavior:"smooth",block:"center"});$("#mename").focus();toast("Add your name first");return false}
 let saving=Promise.resolve();
 function save(add,remove,clear){$("#msg").textContent="Saving...";saving=saving.then(async()=>{try{G=await call("/api/groups/"+CODE+"/busy",{id:ME,add,remove,clear});$("#msg").textContent="Saved"}catch(e){$("#msg").textContent="Not saved: "+e.message}if(!drag)draw()})}
@@ -427,7 +466,7 @@ addEventListener("pointercancel",()=>{if(drag){const ks=[...drag.seen],add=drag.
 $("#prev").onclick=()=>{page0=Math.max(0,page0-PER());drawCal()};$("#next").onclick=()=>{page0=Math.min(days().length-1,page0+PER());drawCal()};
 let lastPer=PER();addEventListener("resize",()=>{if(G&&PER()!==lastPer){lastPer=PER();page0=page0-(page0%lastPer);drawCal()}});
 $("#pickme").onclick=e=>{const b=e.target.closest("button");if(!b)return;ME=b.dataset.id;remember(CODE,{id:ME});draw();toast("Welcome back, "+G.members.find(m=>m.id===ME).name)};
-$("#meform").onsubmit=async e=>{e.preventDefault();$("#meerr").textContent="";try{const j=await call("/api/groups/"+CODE+"/join",{name:$("#mename").value});ME=j.id;G=j.group;remember(CODE,{id:ME});localStorage.lastName=$("#mename").value;draw();toast("You are in. Now tap the hours you are busy.")}catch(x){$("#meerr").textContent=x.message}};
+$("#meform").onsubmit=async e=>{e.preventDefault();$("#meerr").textContent="";try{const j=await call("/api/groups/"+CODE+"/join",{name:$("#mename").value,tz:myTz});ME=j.id;G=j.group;remember(CODE,{id:ME});localStorage.lastName=$("#mename").value;draw();toast("You are in. Now tap the hours you are busy.")}catch(x){$("#meerr").textContent=x.message}};
 $("#switchme").onclick=()=>{ME="";remember(CODE,{id:""});draw();$("#joinbox").scrollIntoView({behavior:"smooth",block:"center"})};
 $("#clearme").onclick=()=>{if(!confirm("Clear all of your busy times in this group?"))return;G.busy[ME]=[];draw();save([],[],true)};
 $("#share").onclick=async()=>{const url=location.origin+"/"+CODE,text="Mark when you are busy for "+G.title+". Go to "+location.host+" and use code "+pretty(CODE)+", or open "+url;
@@ -444,5 +483,6 @@ $("#ssave").onclick=async()=>{try{G=await call("/api/groups/"+CODE+"/settings",{
 $("#sdelete").onclick=async()=>{if(!confirm("Delete "+G.title+" for everyone? This cannot be undone."))return;try{await call("/api/groups/"+CODE+"/delete",{admin:mine(CODE).admin});forget(CODE);history.pushState({},"","/");$("#settings").close();route();toast("Group deleted")}catch(x){$("#serr").textContent=x.message}};
 if(/iPhone|iPad|iPod/.test(navigator.userAgent)&&!navigator.standalone&&!localStorage.tipHidden)$("#iostip").classList.remove("hide");
 $("#iostipx").onclick=()=>{localStorage.tipHidden=1;$("#iostip").classList.add("hide")};
+$("#tzbar").onclick=e=>{const b=e.target.closest("button");if(!b)return;localStorage.tzView=b.dataset.v;draw()};
 route();
 </script></body></html>`;

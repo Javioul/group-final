@@ -1,11 +1,11 @@
 // WhenHuddle: find a time that works for everyone. Cloudflare Worker.
 // Binding: DB (D1 database). Tables are created on first use, so no setup step is needed.
-// Anyone can create a group and get a 6 character code. Anyone with the code can join.
+// Anyone can create a group and get a 4 character code. Anyone with the code can join.
 
 const BRAND = "WhenHuddle";
 const HOME = "whenhuddle.com"; // other domains (like huddlewhen.com) redirect here
 const ALPHABET = "23456789ABCDEF"; // hex digits without 0 and 1. Letters O, I and L never appear in hex.
-const CODE_RE = /^[2-9A-F]{6}$/;
+const CODE_RE = /^[2-9A-F]{4}$/;
 const MAX_DAYS = 62;
 const MAX_MEMBERS = 60;
 const KEEP_DAYS = 60; // a group is deleted this many days after its last date
@@ -17,7 +17,7 @@ const bad = (m, s = 400) => json({ error: m }, s);
 export const normCode = (s) => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
 
 function newCode() {
-  const b = new Uint8Array(6);
+  const b = new Uint8Array(4);
   crypto.getRandomValues(b);
   return [...b].map((x) => ALPHABET[x % ALPHABET.length]).join("");
 }
@@ -188,6 +188,8 @@ export default {
       try { return await api(req, env, p); } catch (e) { return bad("Something went wrong: " + e.message, 500); }
     }
     if (p === "/robots.txt") return new Response("User-agent: *\nAllow: /$\nDisallow: /\n");
+    if (p === "/apple-touch-icon.png" || p === "/icon-180.png") return new Response(Uint8Array.from(atob(ICON_PNG), (c) => c.charCodeAt(0)), { headers: { "Content-Type": "image/png", "Cache-Control": "max-age=86400" } });
+    if (p === "/manifest.webmanifest") return new Response(JSON.stringify({ name: BRAND, short_name: BRAND, start_url: "/", display: "standalone", background_color: "#0f1720", theme_color: "#0f1720", icons: [{ src: "/icon-180.png", sizes: "180x180", type: "image/png" }, { src: "/favicon.svg", sizes: "any", type: "image/svg+xml" }] }), { headers: { "Content-Type": "application/manifest+json" } });
     if (p === "/favicon.svg" || p === "/favicon.ico") return new Response(ICON, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "max-age=86400" } });
     if (p === "/" || p === "/new") return page(HTML);
     const c = normCode(p.slice(1));
@@ -199,23 +201,25 @@ export default {
   },
 };
 
+const ICON_PNG = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAACrklEQVR42u3cvU0DQRCG4QPRBQltUAMBJVAbJSBEDbRBQh0QIBFYJ//ArT/PzvPEaK2xXu35Aubq8fVrgTXXvgLEgTgQB+JAHIgDcSAOxIE4QByIA3EgDsSBOBAH4kAciAPEgTgQB+JAHIgDcSAOxIE4QByIA3EgDsSBOBAHxdykPvjt6e7/hzw8f5z095/vL///0Nv7x8ufdBNX599DusmXdeoXt0kWpyYSmbTwY2Xz7+uYMzcv45gzI5MWjmPcbHtOHlHGwZMjkxaOY/RUq+ePK2PP+ZFJva0w46vseWLf+ZTR18bqp0QmdXMw6c2BOBAH4kAcIA7EgTgQB+JAHIgDcSAOxAHiQByIA3EgDsSBOH6d5588dz7l1P94/pudT4lM6uZg3sfK6NhXzx99eayeH5m0/M0xbqo9J4/rY8/JkUnLP1ZGzHbwzBF9HDwzMum2Astbftjsc8lZhOPAD1LEgTgQByxLcA9pnxeHyKRV31b6rASNTFr4sdJnJWhk0sJx9FkJGpm0cBx9VoJGJvW2woyvsn1WgkYmdXMw6c2BOBAH4kAcIA7EgTgQB+JAHIgDcSAOxAHiQByIA3EgDvrF0WfrY2RSNwfzPlb6bH2MTFr+5uiz9TEyafnHSp+tj5FJtxXbJmh5yyVnEY4DP0gRB+JAHLAswVWTFuMPnbTq20qfrY+RSQs/VvpsfYxMWjiOPlsfI5MWjqPP1sfIpN5WmPFVts/Wx8ikbg4mvTkQB+JAHIgDxIE4EAfiQByIA3EgDsSBOEAciANxIA7EgTgQx68+K0Ejk7o5mPex0mclaGTS8jdHn5WgkUnLP1b6rASNTLqt2KpJm30uOYtwHPhBijgQB+IAcSAOxIE4EAfiQByIA3EgDsQB4kAciANxIA7EgTgQB+JAHCAOjvMN2FQ+fsFIfQMAAAAASUVORK5CYII=";
+
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#4fb3ff"/><g fill="#04121f"><rect x="12" y="14" width="12" height="12" rx="3"/><rect x="26" y="14" width="12" height="12" rx="3" opacity=".35"/><rect x="40" y="14" width="12" height="12" rx="3"/><rect x="12" y="28" width="12" height="12" rx="3" opacity=".35"/><rect x="26" y="28" width="12" height="12" rx="3"/><rect x="40" y="28" width="12" height="12" rx="3" opacity=".35"/><rect x="12" y="42" width="12" height="12" rx="3"/><rect x="26" y="42" width="12" height="12" rx="3" opacity=".35"/><rect x="40" y="42" width="12" height="12" rx="3"/></g></svg>`;
 
 const CSS = `
 :root{--bg:#0f1720;--card:#16212d;--line:#24364a;--ink:#e8eef5;--mut:#93a4b8;--acc:#4fb3ff;--ok:#3ecf8e;--bad:#f4a3a3;--badl:#e57373;--free:#13301f;--freel:#1d4a31}
 *{box-sizing:border-box}html,body{margin:0}body{font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
 a{color:var(--acc)}.wrap{max-width:1100px;margin:0 auto;padding:0 16px}
-header{border-bottom:1px solid var(--line);background:linear-gradient(180deg,#132232,#0f1720)}
+header{padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line);background:linear-gradient(180deg,#132232,#0f1720)}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0}
 .logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:19px;color:var(--ink);text-decoration:none}.logo img{width:30px;height:30px}
 h1{font-size:30px;line-height:1.15;margin:0 0 8px}h2{font-size:18px;margin:0 0 10px}
 .mut{color:var(--mut)}.small{font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
 .hero{padding:34px 0 10px;text-align:center}.hero p{max-width:560px;margin:0 auto}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:22px 0}
-@media(max-width:760px){.two{grid-template-columns:1fr}h1{font-size:25px}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:22px 0}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}h1{font-size:25px}}
 label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
-input,select,button{font:inherit;color:var(--ink);background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+input,select,button{min-width:0;max-width:100%;font:inherit;color:var(--ink);background:#0b131b;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
 input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 button{background:var(--acc);color:#04121f;border:0;font-weight:700;cursor:pointer;margin-top:14px}button:disabled{opacity:.5;cursor:default}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
@@ -250,8 +254,8 @@ footer{color:#5d6b7c;font-size:13px;text-align:center;padding:30px 0}
 
 const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${BRAND}: find a time that works for everyone</title>
-<meta name="description" content="Make a group, share a 6 character code, and everyone marks when they are busy. See the times that work for the whole group.">
-<meta name="theme-color" content="#0f1720"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="description" content="Make a group, share a 4 character code, and everyone marks when they are busy. See the times that work for the whole group.">
+<meta name="theme-color" content="#0f1720"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${BRAND}"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>${CSS}</style></head><body>
 <header><div class="wrap bar"><a class="logo" href="/"><img src="/favicon.svg" alt="">${BRAND}</a><span id="hdr"></span></div></header>
 <main class="wrap">
@@ -260,8 +264,8 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <div class="hero"><h1>Find a time that works for everyone</h1>
 <p class="mut">Make a group, share the code, and everyone taps the hours they are busy. Green shows when the whole group is free. No accounts, no app.</p></div>
 <div class="two">
-<div class="card"><h2>Join a group</h2><p class="mut small" style="margin:0">Type the 6 character code you were given. Capital or lowercase both work.</p>
-<form id="joinform" autocomplete="off"><input id="jcode" class="codein" maxlength="7" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="A7C3E9" aria-label="Group code">
+<div class="card"><h2>Join a group</h2><p class="mut small" style="margin:0">Type the 4 character code you were given. Capital or lowercase both work.</p>
+<form id="joinform" autocomplete="off"><input id="jcode" class="codein" maxlength="5" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="A7C3" aria-label="Group code">
 <button id="jbtn">Join</button><div class="err" id="jerr"></div></form>
 <div id="recent" class="hide"><label>Your groups on this device</label><div class="chips" id="recentlist"></div></div></div>
 <div class="card"><h2>Make a group</h2>
@@ -274,7 +278,8 @@ const HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <label for="ntz">Time zone</label><select id="ntz"></select>
 <button id="nbtn">Make my group</button><div class="err" id="nerr"></div></form></div>
 </div>
-<div class="steps"><div><b>1. Make a group</b><span class="mut small">Pick the dates and hours you are planning around. You get a code like <strong>7FC3A9</strong>.</span></div>
+<div id="iostip" class="card hide" style="margin:0 0 16px;display:flex;gap:12px;align-items:center"><img src="/icon-180.png" alt="" style="width:40px;height:40px;border-radius:10px"><div style="flex:1" class="small">Use ${BRAND} like an app: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</div><button class="mini ghost" id="iostipx" aria-label="Hide tip">&#10005;</button></div>
+<div class="steps"><div><b>1. Make a group</b><span class="mut small">Pick the dates and hours you are planning around. You get a code like <strong>7FC3</strong>.</span></div>
 <div><b>2. Share the code</b><span class="mut small">Text it, post it, or send the link. Friends type the code on the front page and add their name.</span></div>
 <div><b>3. Mark busy times</b><span class="mut small">Everyone taps or drags across the hours they cannot make. The best times show up right away.</span></div></div>
 </section>
@@ -318,7 +323,7 @@ const ALPHA=${JSON.stringify(ALPHABET)};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const norm=s=>String(s||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
-const pretty=c=>c.slice(0,3)+" "+c.slice(3);
+const pretty=c=>c;
 const hl=h=>h===24?"Midnight":h===12?"Noon":(h%12||12)+(h<12?" AM":" PM");
 const hs=h=>h===24?"12a":(h%12||12)+(h<12?"a":"p");
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),2200)}
@@ -348,8 +353,8 @@ const s=store.get(),codes=Object.keys(s).sort((a,b)=>(s[b].seen||0)-(s[a].seen||
 $("#recent").classList.toggle("hide",!codes.length);$("#recentlist").innerHTML=codes.map(c=>'<button type="button" data-c="'+c+'">'+esc(s[c].title||pretty(c))+' <span class="mut">'+pretty(c)+"</span></button>").join("")}
 $("#recentlist").onclick=e=>{const b=e.target.closest("button");if(b)go(b.dataset.c)};
 $("#jcode").addEventListener("input",e=>{const v=norm(e.target.value);const badc=v.split("").filter(c=>!ALPHA.includes(c));
-$("#jerr").textContent=badc.length?(badc.some(c=>"O0IL1".includes(c))?"Codes never use O, 0, I, 1 or L. Check the letter or number again.":"Codes only use 2 to 9 and A to F."):"";e.target.value=v.slice(0,6)});
-$("#joinform").onsubmit=async e=>{e.preventDefault();const c=norm($("#jcode").value);if(!/^[2-9A-F]{6}$/.test(c)){$("#jerr").textContent="Codes are 6 characters, using 2 to 9 and A to F.";return}
+$("#jerr").textContent=badc.length?(badc.some(c=>"O0IL1".includes(c))?"Codes never use O, 0, I, 1 or L. Check the letter or number again.":"Codes only use 2 to 9 and A to F."):"";e.target.value=v.slice(0,4)});
+$("#joinform").onsubmit=async e=>{e.preventDefault();const c=norm($("#jcode").value);if(!/^[2-9A-F]{4}$/.test(c)){$("#jerr").textContent="Codes are 4 characters, using 2 to 9 and A to F.";return}
 $("#jbtn").disabled=true;try{await call("/api/groups/"+c);go(c)}catch(x){$("#jerr").textContent=x.message}$("#jbtn").disabled=false};
 $("#quick").onclick=e=>{const b=e.target.closest("button");if(!b)return;const s=$("#nstart").value||todayIn(myTz).day;$("#nstart").value=s;$("#nend").value=addDays(s,+b.dataset.d-1)};
 $("#nstart").onchange=()=>{const s=$("#nstart").value,e=$("#nend").value;if(s&&(!e||e<s))$("#nend").value=addDays(s,6)};
@@ -368,7 +373,7 @@ function initials(){const m={},used={};G.members.forEach(x=>{const w=x.name.trim
 let INI={};
 function busyAt(k){return G.members.filter(m=>(G.busy[m.id]||[]).includes(k))}
 async function route(){clearInterval(poll);const c=norm(location.pathname.slice(1));
-if(!/^[2-9A-F]{6}$/.test(c)){showHome();return}
+if(!/^[2-9A-F]{4}$/.test(c)){showHome();return}
 CODE=c;ME=mine(c).id||"";$("#home").classList.add("hide");$("#group").classList.remove("hide");$("#hdr").innerHTML='<a href="/" class="small">Home</a>';
 try{G=await call("/api/groups/"+c)}catch(x){history.replaceState({},"","/");showHome(x.message);return}
 if(ME&&!G.members.some(m=>m.id===ME)){ME="";remember(c,{id:""})}
@@ -433,5 +438,7 @@ try{G=await call("/api/groups/"+CODE+"/leave",{admin:mine(CODE).admin,target:m.i
 $("#sclose").onclick=()=>$("#settings").close();
 $("#ssave").onclick=async()=>{try{G=await call("/api/groups/"+CODE+"/settings",{admin:mine(CODE).admin,title:$("#stitle").value,start:$("#sstart").value,end:$("#send").value,from:+$("#sfrom").value,to:+$("#sto").value,tz:$("#stz").value});remember(CODE,{title:G.title});page0=0;$("#settings").close();draw();toast("Saved")}catch(x){$("#serr").textContent=x.message}};
 $("#sdelete").onclick=async()=>{if(!confirm("Delete "+G.title+" for everyone? This cannot be undone."))return;try{await call("/api/groups/"+CODE+"/delete",{admin:mine(CODE).admin});forget(CODE);history.pushState({},"","/");$("#settings").close();route();toast("Group deleted")}catch(x){$("#serr").textContent=x.message}};
+if(/iPhone|iPad|iPod/.test(navigator.userAgent)&&!navigator.standalone&&!localStorage.tipHidden)$("#iostip").classList.remove("hide");
+$("#iostipx").onclick=()=>{localStorage.tipHidden=1;$("#iostip").classList.add("hide")};
 route();
 </script></body></html>`;

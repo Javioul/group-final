@@ -2,11 +2,11 @@
 
 Live at https://whenhuddle.com (huddlewhen.com redirects there). The Worker and database are still named `huddlecode`.
 
-A standalone scheduling site built from the group hub availability calendar. Anyone can make a group and get a 6 character code. Anyone with the code can join, add their name, and tap or drag across the hours they are busy. Green hours are free for everyone, and the best times are listed under the calendar.
+A standalone scheduling site built from the group hub availability calendar. Anyone can make a group and get a 4 character code. Anyone with the code can join, add their name, and tap or drag across the hours they are busy. Green hours are free for everyone, and the best times are listed under the calendar.
 
 ## Codes
 
-Codes use only 2 to 9 and A to F (hex digits without 0 and 1). The letters O, I and L are never part of hex, so codes avoid every character that looks alike. That gives 14 characters and about 7.5 million codes. Input is not case sensitive and spaces are ignored, so `7fc 3a9` and `7FC3A9` are the same group.
+Codes use only 2 to 9 and A to F (hex digits without 0 and 1). The letters O, I and L are never part of hex, so codes avoid every character that looks alike. That gives 14 characters and 38,416 codes. Input is not case sensitive and spaces are ignored, so `7fc3` and `7FC3` are the same group.
 
 ## How it runs
 

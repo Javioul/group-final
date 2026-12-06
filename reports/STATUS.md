@@ -1,15 +1,26 @@
-# Fresh Press Dry Cleaners: report status
+# Fresh Press Dry Cleaners: final decisions and deadlines
 
-Latest report: `Fresh Press Dry Cleaners - Word Report V4.docx` (December 5, 2026).
+Latest report: `Fresh Press Dry Cleaners - Word Report V5.docx` (December 5, 2026). These decisions are final.
 
-| Section | Owner | Status |
+## Decisions
+* One New York store, four staff, in store drop off and pickup only. No delivery.
+* Four computers: three HP Pro Mini 400 G9 desktops (two counter stations, one office) and one Lenovo ThinkPad E14 for the manager, all on Windows 11 Pro.
+* Two checkout stations, each with a Star TSP143IIIU receipt printer, Star SP742 tag printer, Zebra DS2208 scanner and Star CD4 cash drawer.
+* Software: Google Workspace Business Starter and Enlite POS Essential.
+* Mobile: one Samsung Galaxy Tab A11+ (garment processing) and one Samsung Galaxy A36 5G (manager).
+* Security: Bitdefender Ultimate Small Business.
+* Internet: Optimum Business 500 (chosen over Verizon to stay under the yearly budget).
+* Totals: $7,645.01 upfront (limit $8,000) and $2,817.37 first year (limit $3,000).
+* Recording: Zoom, Tuesday Dec 8, 7 PM Eastern. Each member presents their own slides.
+
+## Deadlines (Eastern)
+| Who | What | Due |
 |---|---|---|
-| Business overview, staffing, Word report | Brad | Done |
-| Desktops, laptops, operating systems, Excel workbook | Zekeo | Research done; workbook needs Semone and Vishnu rows |
-| Productivity and dry cleaning software | Corey | Done |
-| Security software, internet, receipt and tag printers | Semone | Done; fix internet yearly cost in Excel. Pick the recording host now (recording by Dec 9) |
-| Tablets, smartphones, barcode scanners, cash drawers | Vishnu | Done; group PowerPoint still to build |
-
-Totals in V4: $7,595.01 upfront, $3,261.37 first year recurring.
-
-Next dates: combine drafts Dec 7, record Dec 9, submit Dec 11 at 5 PM Eastern.
+| Semone | Name the recording host in the group chat (Brad hosts if no one is named) | Sun Dec 6, 8 PM |
+| Semone | Fix Optimum first year cost in Excel to $1,060 | Sun Dec 6, 11:59 PM |
+| Zekeo | Final Excel workbook matching V5 | Mon Dec 7, 8 PM |
+| Vishnu | Group PowerPoint with final recommendation | Mon Dec 7, 8 PM |
+| Everyone | Read V5 and check Reviewed on the site | Mon Dec 7, 8 PM |
+| Everyone | Recording (absent members send narrated slides by Wed Dec 9, noon) | Tue Dec 8, 7 PM |
+| Everyone | Contribution spreadsheet in Blackboard Messages | Thu Dec 10, 11:59 PM |
+| Brad | Submit Word, Excel, PowerPoint and recording | Fri Dec 11, noon |

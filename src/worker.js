@@ -55,6 +55,16 @@ export default {
       await env.HUB.put("signal", JSON.stringify(v));
       return json(v);
     }
+    if (p === "/api/zoom" && req.method === "GET") return json((await env.HUB.get("zoom", { type: "json" })) || { url: "" });
+    if (p === "/api/zoom" && req.method === "POST") {
+      const o = await req.json();
+      if (!MEMBERS.includes(o.by)) return json({ error: "Pick your name first" }, 400);
+      const url = String(o.url || "").trim();
+      if (url && !/^https:\/\/([a-z0-9-]+\.)*zoom\.(us|com)\//i.test(url)) return json({ error: "That does not look like a Zoom link" }, 400);
+      const v = { url: url.slice(0, 500), by: o.by, at: Date.now() };
+      await env.HUB.put("zoom", JSON.stringify(v));
+      return json(v);
+    }
     if (p === "/api/cal" && req.method === "GET") return json((await env.HUB.get("cal", { type: "json" })) || {});
     if (p === "/api/cal" && req.method === "POST") {
       const o = await req.json();
@@ -288,6 +298,11 @@ aside{position:sticky;top:0;height:100vh;padding:var(--space-lg) 0;display:flex;
 .sigcard{flex:1;display:flex;flex-direction:column;min-height:0}.sigcard #sig{flex:1;min-height:200px}
 #sig{background:var(--color-paper-2)!important;border-radius:var(--radius-input)!important}
 @media(max-width:1000px){.layout{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto;padding:0 0 var(--space-lg)}.sigcard #sig{max-height:420px}}
+.zoombox{border:3px solid var(--color-accent);background:var(--color-accent-wash);padding:28px 28px 22px}
+.zoombox .zk{margin:0;text-transform:uppercase;letter-spacing:.08em;font-weight:700;font-size:var(--text-sm);color:var(--color-error)}
+.zoombox h2{font-size:clamp(1.8rem,4vw,2.8rem);margin:4px 0 6px}.zoombox .zt{font-size:clamp(1.3rem,3vw,2rem);font-weight:700;margin:0 0 6px;color:var(--color-accent-edge)}
+.zoombox .zs{margin:0 0 14px;color:var(--color-ink-2)}.zoombox .zl{font-size:var(--text-lg);font-weight:600;padding:14px 16px;border:2px dashed var(--color-accent);border-radius:var(--radius-input);background:var(--color-white);margin-bottom:10px;word-break:break-all}
+.zoombox .zl a{font-size:var(--text-xl)}.zoombox .zp{color:var(--color-muted)}
 .cal{display:grid;grid-template-columns:46px repeat(9,minmax(30px,1fr));gap:var(--space-3xs);user-select:none;-webkit-user-select:none;margin-top:var(--space-xs);overflow-x:auto}
 .cal .dh{text-align:center;font-size:var(--text-xs);line-height:1.2;padding:var(--space-2xs) 0;color:var(--color-muted);cursor:pointer;border-radius:4px}.cal .dh b{display:block;color:var(--color-ink);font:600 var(--text-sm) var(--font-display)}.cal .dh:hover{background:var(--color-accent-wash)}
 .cal .hl{font-size:11px;color:var(--color-muted);text-align:right;padding-right:var(--space-2xs);line-height:26px;font-variant-numeric:tabular-nums}
@@ -322,6 +337,13 @@ function hubPage() {
 <a href="https://github.com/Javioul/group-final" target="_blank" rel="noopener"><button class="ghost">Code on GitHub</button></a>
 </div></div></header>
 <div class="layout"><main><div class="grid">
+<section class="card wide zoombox" aria-labelledby="zoomh"><p class="zk">Required for everyone</p>
+<h2 id="zoomh">Group Zoom recording</h2>
+<p class="zt">Tuesday, December 8 at 5 PM Eastern</p>
+<p class="zs">4 PM Central · 6 PM St. Vincent · Hosted by Vishnu, who shares the slides. Each person presents their own slides.</p>
+<div class="zl" id="zoomlink"><span class="zp">Zoom link: pending. Vishnu posts it by Monday, December 7 at 8 PM Eastern.</span></div>
+<div class="row" id="zoomedit"><input id="zoomurl" placeholder="Paste the Zoom link here (https://...zoom.us/...)"><button style="flex:0 0 auto" onclick="saveZoom()">Save link</button></div>
+<p class="zs" id="zoommsg" style="margin:0"></p></section>
 <section class="card wide"><h2>Official deadline: Friday, December 11, 2026, at 5 PM Eastern</h2>
 <div class="time">${STEPS.map((x, i) => `<div class="${i === STEPS.length - 1 ? "last" : ""}"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("")}</div>
 <p class="mut" style="margin-bottom:0">The first four dates are suggested group deadlines. The last one is the course deadline.</p></section>
@@ -449,6 +471,9 @@ function openSig(){$("#sigedit").style.display="block";$("#sigtext").value=SIG.t
 async function saveSig(){const r=await fetch("/api/signal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:me.value,text:$("#sigtext").value})});const j=await r.json();
 if(r.ok){SIG=j;$("#sigedit").style.display="none";drawSig()}else $("#sigmsg").textContent=j.error||"Save failed"}
 loadSig();me.addEventListener("change",drawSig);
+async function loadZoom(){try{const z=await (await fetch("/api/zoom",{cache:"no-store"})).json();$("#zoomlink").innerHTML=z.url?'<a href="'+esc(z.url)+'" target="_blank" rel="noopener">Join the Zoom meeting</a><div class="zs" style="margin:6px 0 0;font-size:13px">'+esc(z.url)+(z.by?" · added by "+esc(z.by):"")+'</div>':'<span class="zp">Zoom link: pending. Vishnu posts it by Monday, December 7 at 8 PM Eastern.</span>'}catch(e){}}
+async function saveZoom(){const w=who();if(!w)return;const r=await fetch("/api/zoom",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({by:w,url:$("#zoomurl").value})});const j=await r.json();$("#zoommsg").textContent=r.ok?"Saved.":(j.error||"Not saved");if(r.ok){$("#zoomurl").value="";loadZoom()}}
+loadZoom();setInterval(loadZoom,60000);
 const CALC={Brad:"var(--m-brad)",Zekeo:"var(--m-zekeo)",Corey:"var(--m-corey)",Semone:"var(--m-semone)",Vishnu:"var(--m-vishnu)"};
 const CDAYS=[3,4,5,6,7,8,9,10,11],CHRS=[];for(let h=8;h<24;h++)CHRS.push(h);
 let CAL={},drag=null;

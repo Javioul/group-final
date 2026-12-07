@@ -11,16 +11,16 @@ Latest report: `Fresh Press Dry Cleaners - Word Report V5.docx` (December 5, 202
 * Security: Bitdefender Ultimate Small Business.
 * Internet: Optimum Business 500 (chosen over Verizon to stay under the yearly budget).
 * Totals: $7,645.01 upfront (limit $8,000) and $2,817.37 first year (limit $3,000).
-* Recording: Zoom, Tuesday Dec 8, 7 PM Eastern. Each member presents their own slides.
+* Recording: Zoom, Tuesday Dec 8, 5 PM Eastern. Vishnu hosts and shares the slides. Each member presents their own slides. Brad is not hosting.
 
 ## Deadlines (Eastern)
 | Who | What | Due |
 |---|---|---|
-| Semone | Name the recording host in the group chat (Brad hosts if no one is named) | Sun Dec 6, 8 PM |
+| Vishnu | Send the Zoom link in the group chat (Vishnu hosts) | Mon Dec 7, 8 PM |
 | Semone | Fix Optimum first year cost in Excel to $1,060 | Sun Dec 6, 11:59 PM |
 | Zekeo | Final Excel workbook matching V5 | Mon Dec 7, 8 PM |
 | Vishnu | Group PowerPoint with final recommendation | Mon Dec 7, 8 PM |
 | Everyone | Read V5 and check Reviewed on the site | Mon Dec 7, 8 PM |
-| Everyone | Recording (absent members send narrated slides by Wed Dec 9, noon) | Tue Dec 8, 7 PM |
+| Everyone | Recording on Zoom, hosted by Vishnu (absent members send narrated slides by Wed Dec 9, noon) | Tue Dec 8, 5 PM |
 | Everyone | Contribution spreadsheet in Blackboard Messages | Thu Dec 10, 11:59 PM |
 | Brad | Submit Word, Excel, PowerPoint and recording | Fri Dec 11, noon |

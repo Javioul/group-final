@@ -17,8 +17,8 @@ Latest report: `Fresh Press Dry Cleaners - Word Report V5.docx` (December 5, 202
 | Who | What | Due |
 |---|---|---|
 | Vishnu | Send the Zoom link in the group chat (Vishnu hosts) | Mon Dec 7, 8 PM |
-| Semone | Fix Optimum first year cost in Excel to $1,060 | Sun Dec 6, 11:59 PM |
-| Zekeo | Final Excel workbook matching V5 | Mon Dec 7, 8 PM |
+| Semone | Fix Optimum first year cost in Excel to $1,060 (DONE) | Sun Dec 6, 11:59 PM |
+| Zekeo | Final Excel workbook matching V5 (DONE: Fresh Press Workbook v5) | Mon Dec 7, 8 PM |
 | Vishnu | Group PowerPoint with final recommendation | Mon Dec 7, 8 PM |
 | Everyone | Read V5 and check Reviewed on the site | Mon Dec 7, 8 PM |
 | Everyone | Recording on Zoom, hosted by Vishnu (absent members send narrated slides by Wed Dec 9, noon) | Tue Dec 8, 5 PM |

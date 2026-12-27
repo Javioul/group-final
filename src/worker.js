@@ -1,4 +1,4 @@
-// Veteran benefits checklist. Cloudflare Worker for cooksdigital.net, page at /scuba.
+// Veteran benefits checklist. Cloudflare Worker for cooksdigital.com/scuba.
 //
 // Bindings:
 //   HUB         KV namespace. The checklist uses one key, "scuba:state".
@@ -7,6 +7,7 @@
 //
 // Nothing about the list is sent until the password checks out on the server.
 
+const HOST = "cooksdigital.com";
 const BASE = "/scuba";
 const COOKIE = "scuba";
 const DAYS = 90; // how long a sign in lasts
@@ -116,11 +117,11 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname.replace(/\/+$/, "") || "/";
-    if (url.hostname.startsWith("www.")) {
-      url.hostname = url.hostname.slice(4);
-      return Response.redirect(url.toString(), 301);
+    // The page lives on cooksdigital.com. The old .net address and www only point there.
+    if (/(^|\.)cooksdigital\.net$/.test(url.hostname) || url.hostname === "www." + HOST) {
+      if (p !== "/" && p !== BASE) return text("Not found", 404);
+      return new Response(null, { status: 302, headers: { Location: `https://${HOST}${BASE}`, ...HEADERS } });
     }
-    if (p === "/") return new Response(null, { status: 302, headers: { Location: BASE, ...HEADERS } });
     if (p === BASE + "/font.woff2" && req.method === "GET") {
       return new Response(Uint8Array.from(atob(FONT), (c) => c.charCodeAt(0)), {
         headers: { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable" },

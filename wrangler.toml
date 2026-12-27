@@ -1,10 +1,12 @@
 name = "group-hub"
 main = "src/worker.js"
 compatibility_date = "2026-11-29"
-# Only /scuba on cooksdigital.com comes here. The rest of that domain is the portfolio.
+# Only /scuba and /brad on cooksdigital.com comes here. The rest of that domain is the portfolio.
 routes = [
   { pattern = "cooksdigital.com/scuba*", zone_name = "cooksdigital.com" },
   { pattern = "www.cooksdigital.com/scuba*", zone_name = "cooksdigital.com" },
+  { pattern = "cooksdigital.com/brad*", zone_name = "cooksdigital.com" },
+  { pattern = "www.cooksdigital.com/brad*", zone_name = "cooksdigital.com" },
   { pattern = "*cooksdigital.net/*", zone_name = "cooksdigital.net" },
 ]
 

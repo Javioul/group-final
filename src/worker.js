@@ -1,17 +1,28 @@
-// Veteran benefits checklist. Cloudflare Worker for cooksdigital.com/scuba.
+// Veteran benefits checklist. Cloudflare Worker for cooksdigital.com/scuba and /brad.
 //
 // Bindings:
-//   HUB         KV namespace. The checklist uses one key, "scuba:state".
-//   SCUBA_HASH  Secret. SHA-256 of the page password, as lowercase hex.
-//               The password itself is never stored here or in this repo.
+//   HUB         KV namespace. Each page saves to its own key.
+//   SCUBA_HASH  Secret for /scuba. SHA-256 of its password, as lowercase hex.
+//   BRAD_HASH   Secret for /brad, made the same way.
+//               The passwords themselves are never stored here or in this repo.
 //
 // Nothing about the list is sent until the password checks out on the server.
 
 const HOST = "cooksdigital.com";
-const BASE = "/scuba";
-const COOKIE = "scuba";
+
+// Same list, separate people. Each page has its own password, cookie and saved checks.
+const PAGES = {
+  "/scuba": {
+    cookie: "scuba", secret: "SCUBA_HASH", key: "scuba:state",
+    lead: "For a veteran in Nevada rated 100 percent, permanent and total. Check things off as you go. It saves on every device.",
+  },
+  "/brad": {
+    cookie: "brad", secret: "BRAD_HASH", key: "brad:state",
+    lead: "Written for a veteran in Nevada rated 100 percent, permanent and total. Mark anything that does not fit you as not for me. It saves on every device.",
+  },
+};
+const OLD_HOME = "/scuba"; // where cooksdigital.net sends people
 const DAYS = 90; // how long a sign in lasts
-const STATE_KEY = "scuba:state";
 const CHECKED = "December 27, 2026";
 
 // tag: short condition or time limit shown on the row
@@ -117,29 +128,35 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname.replace(/\/+$/, "") || "/";
-    // The page lives on cooksdigital.com. The old .net address and www only point there.
-    if (/(^|\.)cooksdigital\.net$/.test(url.hostname) || url.hostname === "www." + HOST) {
-      if (p !== "/" && p !== BASE) return text("Not found", 404);
-      return new Response(null, { status: 302, headers: { Location: `https://${HOST}${BASE}`, ...HEADERS } });
+    // The pages live on cooksdigital.com. The old .net address and www only point there.
+    const old = /(^|\.)cooksdigital\.net$/.test(url.hostname);
+    if (old || url.hostname === "www." + HOST) {
+      const to = PAGES[p] ? p : p === "/" && old ? OLD_HOME : "";
+      if (!to) return text("Not found", 404);
+      return new Response(null, { status: 302, headers: { Location: `https://${HOST}${to}`, ...HEADERS } });
     }
-    if (p === BASE + "/font.woff2" && req.method === "GET") {
+
+    const [, base, rest] = p.match(/^(\/[^/]+)(\/.*)?$/) || [];
+    if (!Object.hasOwn(PAGES, base || "")) return text("Not found", 404);
+    const who = { ...PAGES[base], base, hash: env[PAGES[base].secret] || "" };
+
+    if (rest === "/font.woff2" && req.method === "GET") {
       return new Response(Uint8Array.from(atob(FONT), (c) => c.charCodeAt(0)), {
         headers: { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable" },
       });
     }
-    if (p !== BASE && !p.startsWith(BASE + "/")) return text("Not found", 404);
-    if (!/^[0-9a-f]{64}$/.test(env.SCUBA_HASH || "")) return text("This page is not set up yet.", 503);
-    if (req.method !== "GET" && req.method !== "HEAD" && req.headers.get("Origin") !== url.origin) return text("Not allowed", 403);
+    if (!/^[0-9a-f]{64}$/.test(who.hash)) return text("This page is not set up yet.", 503);
+    if (!isRead(req) && req.headers.get("Origin") !== url.origin) return text("Not allowed", 403);
 
-    if (p === BASE + "/login" && req.method === "POST") return login(req, env);
-    if (p === BASE + "/logout" && req.method === "POST") return go(`${COOKIE}=; Path=${BASE}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
+    if (rest === "/login" && req.method === "POST") return login(req, who);
+    if (rest === "/logout" && req.method === "POST") return go(who, "", 0);
 
-    const ok = await signedIn(req, env);
-    if (p === BASE && isRead(req)) return ok ? page(listPage(await readState(env))) : page(loginPage(false));
-    if (p === BASE + "/state") {
+    const ok = await signedIn(req, who);
+    if (!rest && isRead(req)) return ok ? page(listPage(await readState(env, who), who)) : page(loginPage(who, false));
+    if (rest === "/state") {
       if (!ok) return json({ error: "Sign in again" }, 401);
-      if (req.method === "GET") return json(await readState(env));
-      if (req.method === "POST") return saveState(req, env);
+      if (req.method === "GET") return json(await readState(env, who));
+      if (req.method === "POST") return saveState(req, env, who);
     }
     return text("Not found", 404);
   },
@@ -161,22 +178,22 @@ function same(a, b) {
 }
 
 // Cookies are signed with the password hash, so a new password signs everyone out.
-async function sign(value, env) {
-  const key = await crypto.subtle.importKey("raw", enc.encode("cookie:" + env.SCUBA_HASH), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+async function sign(value, who) {
+  const key = await crypto.subtle.importKey("raw", enc.encode("cookie:" + who.hash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", key, enc.encode(value)));
 }
 
-async function login(req, env) {
+async function login(req, who) {
   let given = "";
   try { given = String((await req.formData()).get("password") || "").trim(); } catch {}
-  if (given.length > 500 || !same(await sha256(given), env.SCUBA_HASH)) return page(loginPage(true), 401);
+  if (given.length > 500 || !same(await sha256(given), who.hash)) return page(loginPage(who, true), 401);
   const exp = String(Date.now() + DAYS * 864e5);
-  return go(`${COOKIE}=${exp}.${await sign(exp, env)}; Path=${BASE}; Max-Age=${DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`);
+  return go(who, `${exp}.${await sign(exp, who)}`, DAYS * 86400);
 }
 
-async function signedIn(req, env) {
-  const m = (req.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d{13})\\.([0-9a-f]{64})`));
-  return !!m && Number(m[1]) > Date.now() && same(await sign(m[1], env), m[2]);
+async function signedIn(req, who) {
+  const m = (req.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${who.cookie}=(\\d{13})\\.([0-9a-f]{64})`));
+  return !!m && Number(m[1]) > Date.now() && same(await sign(m[1], who), m[2]);
 }
 
 /* ---------- saved checks ---------- */
@@ -200,15 +217,15 @@ function merge(a, b) {
   return out;
 }
 
-async function readState(env) {
-  return clean(await env.HUB.get(STATE_KEY, { type: "json" }));
+async function readState(env, who) {
+  return clean(await env.HUB.get(who.key, { type: "json" }));
 }
 
-async function saveState(req, env) {
+async function saveState(req, env, who) {
   let sent;
   try { sent = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
-  const next = merge(await readState(env), clean(sent));
-  await env.HUB.put(STATE_KEY, JSON.stringify(next));
+  const next = merge(await readState(env, who), clean(sent));
+  await env.HUB.put(who.key, JSON.stringify(next));
   return json(next);
 }
 
@@ -223,7 +240,10 @@ const HEADERS = {
 };
 const text = (s, status = 200) => new Response(s, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...HEADERS } });
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json", ...HEADERS } });
-const go = (cookie) => new Response(null, { status: 303, headers: { Location: BASE, "Set-Cookie": cookie, ...HEADERS } });
+const go = (who, value, age) => new Response(null, {
+  status: 303,
+  headers: { Location: who.base, "Set-Cookie": `${who.cookie}=${value}; Path=${who.base}; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`, ...HEADERS },
+});
 
 function page(make, status = 200) {
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -239,14 +259,15 @@ function page(make, status = 200) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const shell = (title, body, script) => (nonce) => `<!doctype html>
+const shell = (who, title, body, script) => (nonce) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>${title}</title>
-<style nonce="${nonce}">${CSS}</style>
+<style nonce="${nonce}">@font-face { font-family: "Epilogue"; src: url("${who.base}/font.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+${CSS}</style>
 </head>
 <body>
 ${body}
@@ -254,9 +275,9 @@ ${script ? `<script nonce="${nonce}">${script}</script>` : ""}
 </body>
 </html>`;
 
-function loginPage(wrong) {
-  return shell("Sign in", `<main class="gate">
-  <form class="gate-form" method="post" action="${BASE}/login">
+function loginPage(who, wrong) {
+  return shell(who, "Sign in", `<main class="gate">
+  <form class="gate-form" method="post" action="${who.base}/login">
     <h1>Private page</h1>
     <p>Paste the password you were given.</p>
     <label for="password">Password</label>
@@ -267,7 +288,7 @@ function loginPage(wrong) {
 </main>`);
 }
 
-function listPage(state) {
+function listPage(state, who) {
   const row = (i) => {
     const s = (state.items[i.id] || [""])[0];
     return `<li class="row" data-id="${i.id}" data-state="${s}">
@@ -287,13 +308,13 @@ function listPage(state) {
   const body = `<header class="bar"><div class="container bar-in">
     <strong>Benefits checklist</strong>
     <span class="count" id="count" role="status"></span>
-    <form method="post" action="${BASE}/logout" id="out"><button class="btn" type="submit">Sign out</button></form>
+    <form method="post" action="${who.base}/logout" id="out"><button class="btn" type="submit">Sign out</button></form>
   </div></header>
 <main class="container">
   <div class="top">
     <div>
       <h1>What to sign up for</h1>
-      <p class="lead">For a veteran in Nevada rated 100 percent, permanent and total. Check things off as you go. It saves on every device.</p>
+      <p class="lead">${esc(who.lead)}</p>
     </div>
     <div class="well">
       <label for="sep">Date you separated</label>
@@ -320,7 +341,7 @@ function listPage(state) {
     <p>Amounts and deadlines were checked on ${CHECKED} and can change. Confirm with the office before you count on them. VA benefits help is at <a href="tel:+18008271000">(800) 827 1000</a>.</p>
   </footer>
 </main>`;
-  return shell("Benefits checklist", body, `const START=${JSON.stringify(state)};(${client.toString()})(START,${JSON.stringify(BASE)})`);
+  return shell(who, "Benefits checklist", body, `const START=${JSON.stringify(state)};(${client.toString()})(START,${JSON.stringify(who.base)})`);
 }
 
 /* ---------- runs in the browser ---------- */
@@ -328,7 +349,7 @@ function listPage(state) {
 function client(state, base) {
   const $ = (q) => document.querySelector(q);
   const rows = [...document.querySelectorAll(".row")];
-  const KEY = "scuba";
+  const KEY = base.slice(1);
   let show = "all", timer = 0, dirty = false;
 
   const merge = (a, b) => {
@@ -435,7 +456,6 @@ const CSS = `/* Hallmark · shape: app screen · genre: editorial · theme: Ink 
  * axes: light/grotesk-sans/chromatic-teal · posture: restrained · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: E, long rows; capped the text and kept one ruled list per topic */
 /* Hallmark · waive 22 · ink and greys at zero chroma · a notice board is printed in plain black */
-@font-face { font-family: "Epilogue"; src: url("/scuba/font.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 :root {
   color-scheme: light;
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px;

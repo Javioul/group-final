@@ -1,20 +1,28 @@
 // Veteran benefits checklist. Cloudflare Worker for cooksdigital.com/scuba and /brad.
 //
 // Bindings:
-//   HUB         KV namespace. Each page saves to its own key.
-//   SCUBA_HASH  Secret for /scuba. SHA-256 of its password, as lowercase hex.
-//   BRAD_HASH   Secret for /brad, made the same way.
+//   HUB         KV namespace. /brad keeps its list and saved checks here.
+//   DB          D1 database. /scuba keeps its locked data here, see schema.sql.
+//   BRAD_HASH   Secret for /brad. SHA-256 of its password, as lowercase hex.
+//   SCUBA_HASH  Secret for /scuba, made the same way from the starting password.
+//               It stops working once the owner of that page picks their own.
 //               The passwords themselves are never stored here or in this repo.
+//
+// /scuba is end to end encrypted. The browser turns the password into two keys.
+// One proves who is signing in, and the server keeps only a hash of it. The other
+// unlocks the checks and never leaves the browser. Whoever runs this Worker can
+// delete the data but cannot read it.
 //
 // Nothing about the list is sent until the password checks out on the server.
 
 const HOST = "cooksdigital.com";
 
 // Each page has its own password, cookie, saved checks and list.
+// A "vault" page makes its owner pick a new password first, then encrypts their checks.
 // A page with a "content" key keeps its list in KV instead of this public repo:
 //   { lead, dateLabel, date, sections } where sections has the same shape as LIST.
 const PAGES = {
-  "/scuba": { cookie: "scuba", secret: "SCUBA_HASH", key: "scuba:state" },
+  "/scuba": { cookie: "scuba", secret: "SCUBA_HASH", vault: true },
   "/brad": { cookie: "brad", secret: "BRAD_HASH", key: "brad:state", content: "brad:content" },
 };
 const OLD_HOME = "/scuba"; // where cooksdigital.net sends people
@@ -146,12 +154,14 @@ export default {
     if (!/^[0-9a-f]{64}$/.test(who.hash)) return text("This page is not set up yet.", 503);
     if (!isRead(req) && req.headers.get("Origin") !== url.origin) return text("Not allowed", 403);
 
+    if (who.vault) return vault(req, env, who, rest || "");
+
     if (rest === "/login" && req.method === "POST") return login(req, who);
     if (rest === "/logout" && req.method === "POST") return go(who, "", 0);
 
     const ok = await signedIn(req, who);
     if (ok) {
-      const c = who.content ? await env.HUB.get(who.content, { type: "json" }) : { ...SCUBA, sections: LIST };
+      const c = await env.HUB.get(who.content, { type: "json" });
       if (!c) return text("This page is not set up yet.", 503);
       Object.assign(who, c, { ids: new Set(c.sections.flatMap((x) => x.items.map((i) => i.id))) });
     }
@@ -197,6 +207,74 @@ async function login(req, who) {
 async function signedIn(req, who) {
   const m = (req.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${who.cookie}=(\\d{13})\\.([0-9a-f]{64})`));
   return !!m && Number(m[1]) > Date.now() && same(await sign(m[1], who), m[2]);
+}
+
+/* ---------- the locked page ---------- */
+
+// The server sees a proof made from the password, sealed text it cannot open, and nothing else.
+// Until a row exists the starting password works, and only to reach the change password page.
+async function vault(req, env, who, rest) {
+  const row = await env.DB.prepare("SELECT * FROM vault WHERE page = ?1").bind(who.cookie).first();
+  const door = (r) => ({ ...who, hash: r ? "own:" + r.auth : "first:" + who.hash });
+  const ok = await signedIn(req, door(row));
+  const welcome = async (body, r) => {
+    const days = r ? DAYS : 1, exp = String(Date.now() + days * 864e5);
+    const res = json(body);
+    res.headers.set("Set-Cookie", cookie(who, `${exp}.${await sign(exp, door(r))}`, days * 86400));
+    return res;
+  };
+
+  if (isRead(req)) {
+    if (rest === "") {
+      if (!ok) return page(gatePage(who));
+      if (!row) return page(changePage(who, false));
+      return page(listPage({ rev: row.rev, data: row.data }, { ...who, ...SCUBA, sections: LIST }));
+    }
+    if (rest === "/recover") return row ? page(changePage(who, true)) : go(who, "", 0);
+    if (rest === "/door") return json({ salt: row ? row.salt : null });
+    if (rest === "/state") return ok && row ? json({ rev: row.rev, data: row.data }) : json({ error: "Sign in again" }, 401);
+    return text("Not found", 404);
+  }
+  if (req.method !== "POST") return text("Not found", 404);
+  if (rest === "/logout") return go(who, "", 0);
+
+  let b;
+  try { b = (await req.json()) || {}; } catch { return json({ error: "Bad request" }, 400); }
+  const proof = (x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
+  const sealed = (x, max) => typeof x === "string" && x.length <= max && /^[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(x);
+
+  if (rest === "/enter") {
+    if (!proof(b.proof)) return json({ error: "Wrong password" }, 401);
+    if (!row) return same(b.proof, who.hash) ? welcome({ first: true }, null) : json({ error: "Wrong password" }, 401);
+    return same(await sha256(b.proof), row.auth) ? welcome({ key: row.key }, row) : json({ error: "Wrong password" }, 401);
+  }
+  if (rest === "/recover") {
+    if (!row || !proof(b.proof) || !same(await sha256(b.proof), row.rauth)) return json({ error: "Wrong code" }, 401);
+    return json({ key: row.rkey, data: row.data });
+  }
+  if (rest === "/change") {
+    if (!proof(b.proof) || !proof(b.rproof) || !/^[0-9a-f]{32}$/.test(b.salt) || !sealed(b.key, 200) || !sealed(b.rkey, 200) || !sealed(b.data, 1e5)) return json({ error: "Bad request" }, 400);
+    const next = { auth: await sha256(b.proof) };
+    const v = [who.cookie, b.salt, next.auth, b.key, await sha256(b.rproof), b.rkey, b.data];
+    let r;
+    if (!row) {
+      if (!ok) return json({ error: "Sign in again" }, 401);
+      r = await env.DB.prepare("INSERT INTO vault (page, salt, auth, key, rauth, rkey, data, rev) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1) ON CONFLICT (page) DO NOTHING").bind(...v).run();
+    } else {
+      if (!proof(b.old) || !same(await sha256(b.old), row.rauth)) return json({ error: "Wrong code" }, 401);
+      r = await env.DB.prepare("UPDATE vault SET salt = ?2, auth = ?3, key = ?4, rauth = ?5, rkey = ?6, data = ?7, rev = rev + 1 WHERE page = ?1 AND rev = ?8").bind(...v, row.rev).run();
+    }
+    return r.meta.changes === 1 ? welcome({ ok: true }, next) : json({ error: "Changed somewhere else" }, 409);
+  }
+  if (rest === "/state") {
+    if (!ok || !row) return json({ error: "Sign in again" }, 401);
+    if (!Number.isInteger(b.rev) || !sealed(b.data, 1e5)) return json({ error: "Bad request" }, 400);
+    const r = await env.DB.prepare("UPDATE vault SET data = ?2, rev = rev + 1 WHERE page = ?1 AND rev = ?3 AND auth = ?4").bind(who.cookie, b.data, b.rev, row.auth).run();
+    if (r.meta.changes === 1) return json({ rev: b.rev + 1 });
+    const now = await env.DB.prepare("SELECT rev, data FROM vault WHERE page = ?1 AND auth = ?2").bind(who.cookie, row.auth).first();
+    return now ? json(now, 409) : json({ error: "Sign in again" }, 401);
+  }
+  return text("Not found", 404);
 }
 
 /* ---------- saved checks ---------- */
@@ -245,10 +323,8 @@ const HEADERS = {
 };
 const text = (s, status = 200) => new Response(s, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...HEADERS } });
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json", ...HEADERS } });
-const go = (who, value, age) => new Response(null, {
-  status: 303,
-  headers: { Location: who.base, "Set-Cookie": `${who.cookie}=${value}; Path=${who.base}; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`, ...HEADERS },
-});
+const cookie = (who, value, age) => `${who.cookie}=${value}; Path=${who.base}; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
+const go = (who, value, age) => new Response(null, { status: 303, headers: { Location: who.base, "Set-Cookie": cookie(who, value, age), ...HEADERS } });
 
 function page(make, status = 200) {
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -293,9 +369,88 @@ function loginPage(who, wrong) {
 </main>`);
 }
 
+// The inputs below have no name on purpose, so a browser can never send them by itself.
+const NOSCRIPT = '<noscript><p class="error">This page needs JavaScript to unlock your list on this device.</p></noscript>';
+
+function gatePage(who) {
+  return shell(who, "Sign in", `<main class="gate">
+  <form class="gate-form" id="gate">
+    <h1>Private page</h1>
+    <p id="ask">Paste your password.</p>
+    ${NOSCRIPT}
+    <input type="text" autocomplete="username" value="${who.cookie}" hidden>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-describedby="error" required autofocus>
+    <p class="error" id="error" role="alert" hidden></p>
+    <button class="btn btn--primary" type="submit">Open</button>
+    <a id="lost" href="${who.base}/recover" hidden>Lost your password?</a>
+  </form>
+</main>`, `const kit=(${kit})(${JSON.stringify(who.base)});(${gate})(${JSON.stringify(who.base)},kit)`);
+}
+
+function changePage(who, recover) {
+  return shell(who, recover ? "Reset your password" : "Choose your password", `<main class="gate gate--wide">
+  <form class="gate-form" id="change">
+    <h1>${recover ? "Reset your password" : "Make this page yours"}</h1>
+    <p>${recover ? "Enter your recovery code and choose a new password. Your checks and dates come with you." : "Before you see your list, replace the password you were given with one only you know."}</p>
+    ${NOSCRIPT}
+    <div class="well">
+      <h2>Once you save, the person who gave you this page has zero access to your password or your checks</h2>
+      <ul>
+        <li>They cannot see your new password. It never leaves this device, so there is nothing for them to look up.</li>
+        <li>They cannot see what you check off, the dates you enter, or anything you change. It is all locked with your password first.</li>
+        <li>${recover ? "Your old password and old recovery code stop working right away." : "The password they gave you stops working right away."}</li>
+        <li>They cannot reset it or let you back in. If you lose both your password and your recovery code, your checks are gone for good.</li>
+      </ul>
+      <p>What they can still do: see that the page was visited and when, and delete everything in it. They also run the website, so they could change its code later. That is the one thing this lock cannot prevent.</p>
+    </div>
+    ${recover ? `<label for="code">Recovery code</label>
+    <input id="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" required>` : ""}
+    <input type="text" autocomplete="username" value="${who.cookie}" hidden>
+    <label for="new">New password</label>
+    <input id="new" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" passwordrules="minlength: 64; required: lower; required: upper; required: digit; allowed: special;" aria-describedby="rules" required>
+    <ul class="rules" id="rules">
+      <li data-rule="long">64 characters or more <span id="so-far"></span></li>
+      <li data-rule="upper">An uppercase letter</li>
+      <li data-rule="lower">A lowercase letter</li>
+      <li data-rule="digit">A number</li>
+      <li>Special characters are welcome</li>
+    </ul>
+    <div class="pair">
+      <button class="btn" type="button" id="make">Make one for me</button>
+      <button class="btn" type="button" id="copy-new">Copy it</button>
+      <label class="tick"><input type="checkbox" id="show"> Show password</label>
+    </div>
+    <p class="hint">Save it in your password manager or notes before you go on.</p>
+    <label for="again">New password again</label>
+    <input id="again" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required>
+    <label for="email">Your email address (optional)</label>
+    <input id="email" type="email" autocomplete="email" aria-describedby="email-why">
+    <p class="hint" id="email-why">In case you lose your password. The next screen gives you a recovery code, and this lets you email it to yourself from your own email app. The address and the code are never sent to this website, so the person who gave you this page cannot see either one.</p>
+    <label class="tick"><input type="checkbox" id="agree" required> <span>I understand that nobody can get my password back for me.</span></label>
+    <p class="error" id="error" role="alert" hidden></p>
+    <button class="btn btn--primary" type="submit" id="go">Save my password</button>
+  </form>
+  <section class="gate-form" id="done" hidden>
+    <h1 tabindex="-1" id="done-title">Your password is set</h1>
+    <p>Only you can open this page now. Keep this recovery code somewhere safe. It is the only way back in if you lose your password, and it is shown only once.</p>
+    <p class="code" id="shown"></p>
+    <a class="btn btn--primary" id="mail" hidden>Email it to myself</a>
+    <p class="hint" id="mail-why" hidden>This opens your email app with the message written. You still have to press send.</p>
+    <div class="pair">
+      <button class="btn" type="button" id="copy-code">Copy the code</button>
+      <a class="btn" id="file" download="recovery code.txt">Save as a file</a>
+    </div>
+    <label class="tick"><input type="checkbox" id="kept"> <span>I saved my recovery code.</span></label>
+    <button class="btn btn--primary" type="button" id="open" disabled>Open my checklist</button>
+  </section>
+</main>`, `const kit=(${kit})(${JSON.stringify(who.base)});(${change})(${JSON.stringify(who.base)},kit,${recover})`);
+}
+
 function listPage(state, who) {
+  const shown = who.vault ? { items: {}, sep: ["", 0] } : state; // locked checks can only be drawn in the browser
   const row = (i) => {
-    const s = (state.items[i.id] || [""])[0];
+    const s = (shown.items[i.id] || [""])[0];
     return `<li class="row" data-id="${i.id}" data-state="${s}">
       <input class="check" type="checkbox" id="c-${i.id}"${s === "done" ? " checked" : ""}>
       <div class="what">
@@ -315,7 +470,7 @@ function listPage(state, who) {
     <span class="count" id="count" role="status"></span>
     <form method="post" action="${who.base}/logout" id="out"><button class="btn" type="submit">Sign out</button></form>
   </div></header>
-<main class="container">
+<main class="container"${who.vault ? " hidden" : ""}>
   <div class="top">
     <div>
       <h1>What to sign up for</h1>
@@ -323,7 +478,7 @@ function listPage(state, who) {
     </div>
     <div class="well">
       <label for="sep">${esc(who.dateLabel)}</label>
-      <input id="sep" type="date" value="${state.sep[0]}">
+      <input id="sep" type="date" value="${shown.sep[0]}">
       <p class="hint">Add it to see your real deadlines below.</p>
     </div>
   </div>
@@ -342,16 +497,19 @@ function listPage(state, who) {
     <ul class="ruled">${s.items.map(row).join("")}</ul>
   </section>`).join("\n")}
   <footer class="foot">
+    ${who.vault ? "<p>Your checks and dates are locked with your password before they leave this device. The person who gave you this page cannot read them.</p>" : ""}
     <p>Having a hard time? The Veterans Crisis Line is open day and night. Dial <a href="tel:988">988</a> and press 1, or text 838255.</p>
     <p>Amounts and deadlines were checked on ${CHECKED} and can change. Confirm with the office before you count on them. VA benefits help is at <a href="tel:+18008271000">(800) 827 1000</a>.</p>
   </footer>
 </main>`;
+  if (who.vault) return shell(who, "Benefits checklist", body, `const kit=(${kit})(${JSON.stringify(who.base)});(${openVault})(${JSON.stringify(state)},${JSON.stringify(who.base)},kit,${client})`);
   return shell(who, "Benefits checklist", body, `const START=${JSON.stringify(state)};(${client.toString()})(START,${JSON.stringify(who.base)})`);
 }
 
 /* ---------- runs in the browser ---------- */
 
-function client(state, base) {
+// locked: only on a vault page. Encrypts what is sent and what is kept on this device.
+function client(state, base, locked) {
   const $ = (q) => document.querySelector(q);
   const rows = [...document.querySelectorAll(".row")];
   const KEY = base.slice(1);
@@ -362,7 +520,7 @@ function client(state, base) {
     for (const id in b.items) if (!out.items[id] || b.items[id][1] > out.items[id][1]) out.items[id] = b.items[id];
     return out;
   };
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+  const keep = () => { if (locked) return locked.keep(state); try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
   const status = (id) => (state.items[id] || [""])[0];
 
   function draw() {
@@ -399,6 +557,12 @@ function client(state, base) {
     timer = 0;
     dirty = false;
     try {
+      if (locked) {
+        state = merge(state, await locked.save(() => state, merge));
+        keep();
+        $("#saved").textContent = "Saved";
+        return draw();
+      }
       const r = await fetch(base + "/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state), keepalive: true });
       if (r.status === 401) { dirty = true; $("#saved").textContent = "Signed out. Reload the page to sign in, and your checks will be kept."; return; }
       if (!r.ok) throw 0;
@@ -406,8 +570,9 @@ function client(state, base) {
       keep();
       $("#saved").textContent = "Saved";
       draw();
-    } catch {
+    } catch (e) {
       dirty = true;
+      if (e === 401) { $("#saved").textContent = "Signed out. Reload the page to sign in, and your checks will be kept."; return; }
       $("#saved").textContent = "Not saved online yet. Trying again soon.";
       if (!timer) timer = setTimeout(save, 15000);
     }
@@ -435,16 +600,17 @@ function client(state, base) {
     for (const x of e.currentTarget.children) x.setAttribute("aria-pressed", x === b);
     draw();
   });
-  $("#out").addEventListener("submit", () => { try { localStorage.removeItem(KEY); } catch {} });
+  $("#out").addEventListener("submit", () => { if (locked) locked.forget(); try { localStorage.removeItem(KEY); } catch {} });
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState === "hidden") { if (dirty) { clearTimeout(timer); save(); } return; }
     if (dirty) return;
+    if (locked) { try { state = merge(state, await locked.load()); keep(); draw(); } catch {} return; }
     try { const r = await fetch(base + "/state"); if (r.ok) { state = merge(state, await r.json()); keep(); draw(); } } catch {}
   });
 
   // Checks made while offline or signed out are still on this device. Send them up.
   try {
-    const mine = JSON.parse(localStorage.getItem(KEY));
+    const mine = locked ? locked.mine : JSON.parse(localStorage.getItem(KEY));
     if (mine && mine.items && mine.sep) {
       const both = merge(state, mine);
       if (JSON.stringify(merge(both, state)) !== JSON.stringify(state)) { state = both; change(); }
@@ -452,6 +618,203 @@ function client(state, base) {
   } catch {}
   keep();
   draw();
+}
+
+/* ---------- runs in the browser, locked page only ---------- */
+
+function kit(base) {
+  const te = new TextEncoder(), td = new TextDecoder();
+  const hex = (u) => [...u].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const unhex = (s) => Uint8Array.from(s.match(/../g), (x) => parseInt(x, 16));
+  const b64 = (u) => { let s = ""; for (const b of u) s += String.fromCharCode(b); return btoa(s); };
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const aes = (raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const seal = async (key, bytes) => { const iv = random(12); return b64(iv) + "." + b64(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes))); };
+  const open = async (key, s) => { const [iv, ct] = s.split(".").map(unb64); return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct)); };
+
+  // The unlocked key stays on this device so the password is not needed on every visit.
+  // The browser will use it but will not show it to anyone.
+  const store = (mode, run) => new Promise((yes, no) => {
+    const o = indexedDB.open("checklist" + base, 1);
+    o.onupgradeneeded = () => o.result.createObjectStore("k");
+    o.onerror = () => no(o.error);
+    o.onsuccess = () => {
+      const tx = o.result.transaction("k", mode), q = run(tx.objectStore("k"));
+      tx.oncomplete = () => { o.result.close(); yes(q.result); };
+      tx.onabort = () => { o.result.close(); no(tx.error); };
+    };
+  });
+
+  return {
+    hex, unhex, random, aes, seal, open,
+    tidy: (s) => s.trim().normalize("NFC"),
+    sha: async (s) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(s)))),
+    // One slow hash, split in two: half proves who you are, half unlocks the data.
+    async derive(secret, salt) {
+      const k = await crypto.subtle.importKey("raw", te.encode(secret), "PBKDF2", false, ["deriveBits"]);
+      const u = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: unhex(salt), iterations: 300000 }, k, 512));
+      return { proof: hex(u.slice(0, 32)), key: await aes(u.slice(32)) };
+    },
+    // Padded, so the size does not hint at how much is checked off.
+    sealState(key, o) { const s = JSON.stringify(o); return seal(key, te.encode(s.padEnd(Math.ceil(s.length / 8192) * 8192))); },
+    async openState(key, s) { return JSON.parse(td.decode(await open(key, s))); },
+    getKey: () => store("readonly", (s) => s.get("key")),
+    putKey: (k) => store("readwrite", (s) => s.put(k, "key")),
+    dropKey: () => store("readwrite", (s) => s.delete("key")),
+    post: (path, body) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  };
+}
+
+async function gate(base, kit) {
+  const $ = (q) => document.querySelector(q);
+  const door = () => fetch(base + "/door").then((r) => r.json());
+  const say = (s) => { $("#error").textContent = s; $("#error").hidden = !s; $("#password").setAttribute("aria-invalid", !!s); };
+  door().then((d) => {
+    $("#lost").hidden = !d.salt;
+    if (!d.salt) $("#ask").textContent = "Paste the password you were given. You will choose your own next.";
+  }).catch(() => {});
+  $("#gate").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = $("#gate button"), pw = kit.tidy($("#password").value);
+    say("");
+    b.disabled = true;
+    try {
+      const { salt } = await door();
+      const d = salt ? await kit.derive(pw, salt) : { proof: await kit.sha(pw) };
+      const r = await kit.post("/enter", { proof: d.proof });
+      if (r.status === 401) say("That password did not match. Copy the whole thing and try again.");
+      else if (!r.ok) throw 0;
+      else {
+        const { key } = await r.json();
+        if (key) await kit.putKey(await kit.aes(await kit.open(d.key, key)));
+        return location.replace(base);
+      }
+    } catch { say("That did not go through. Check your connection and try again."); }
+    b.disabled = false;
+  });
+}
+
+function change(base, kit, recover) {
+  const $ = (q) => document.querySelector(q);
+  const say = (s, el) => { $("#error").textContent = s; $("#error").hidden = !s; if (el) el.focus(); };
+  const pick = (set, n) => { let s = ""; while (s.length < n) for (const b of kit.random(n * 2)) if (b < 256 - (256 % set.length) && s.length < n) s += set[b % set.length]; return s; };
+  const copy = async (b, s) => {
+    const was = b.textContent;
+    try { await navigator.clipboard.writeText(s); b.textContent = "Copied"; } catch { b.textContent = "Select and copy it by hand"; }
+    setTimeout(() => { b.textContent = was; }, 2000);
+  };
+  const rules = { long: (s) => [...s].length >= 64, upper: (s) => /\p{Lu}/u.test(s), lower: (s) => /\p{Ll}/u.test(s), digit: (s) => /\d/.test(s) };
+  const check = () => {
+    const s = kit.tidy($("#new").value);
+    for (const k in rules) $(`[data-rule=${k}]`).dataset.ok = rules[k](s);
+    $("#so-far").textContent = s ? `(${[...s].length} so far)` : "";
+    return Object.values(rules).every((f) => f(s));
+  };
+  const reveal = (on) => { $("#show").checked = on; for (const q of ["#new", "#again"]) $(q).type = on ? "text" : "password"; };
+
+  $("#new").addEventListener("input", check);
+  $("#show").addEventListener("change", (e) => reveal(e.target.checked));
+  $("#copy-new").addEventListener("click", (e) => copy(e.target, $("#new").value));
+  $("#make").addEventListener("click", () => {
+    let s;
+    do s = pick("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*+=?", 64); while (!Object.values(rules).every((f) => f(s)));
+    $("#new").value = $("#again").value = s;
+    reveal(true);
+    check();
+  });
+
+  $("#change").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = kit.tidy($("#new").value);
+    say("");
+    if (!check()) return say("Your new password needs at least 64 characters, with uppercase, lowercase and a number.", $("#new"));
+    if (pw !== kit.tidy($("#again").value)) return say("The two passwords do not match.", $("#again"));
+    const b = $("#go");
+    b.disabled = true;
+    b.textContent = "Locking it";
+    try {
+      const plain = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      let state = { items: {}, sep: ["", 0] }, old;
+      if (recover) {
+        const { salt } = await fetch(base + "/door").then((r) => r.json());
+        const d = await kit.derive(plain($("#code").value), salt);
+        const r = await kit.post("/recover", { proof: d.proof });
+        if (r.status === 401) { say("That recovery code did not match.", $("#code")); throw null; }
+        if (!r.ok) throw 0;
+        const got = await r.json();
+        state = await kit.openState(await kit.aes(await kit.open(d.key, got.key)), got.data);
+        old = d.proof;
+      }
+      const code = pick("ABCDEFGHJKMNPQRSTUVWXYZ23456789", 32), salt = kit.hex(kit.random(16)), raw = kit.random(32);
+      const [mine, spare, key] = await Promise.all([kit.derive(pw, salt), kit.derive(code, salt), kit.aes(raw)]);
+      const r = await kit.post("/change", { salt, old, proof: mine.proof, rproof: spare.proof, key: await kit.seal(mine.key, raw), rkey: await kit.seal(spare.key, raw), data: await kit.sealState(key, state) });
+      if (r.status === 401 || r.status === 409) { say("This page changed since you opened it. Reload and sign in again."); throw null; }
+      if (!r.ok) throw 0;
+      try { await kit.putKey(key); } catch {}
+      done(code.match(/.{4}/g).join(" "), $("#email").value.trim());
+    } catch (x) {
+      if (x !== null) say("That did not go through, so nothing was changed. Check your connection and try again.");
+      b.disabled = false;
+      b.textContent = "Save my password";
+    }
+  });
+
+  function done(code, email) {
+    const at = location.origin + base;
+    const note = `Recovery code for my private checklist:\n\n${code}\n\nIf I lose my password, go to ${at}/recover and enter this code.\nAnyone with this code can open my checklist, so keep it private.`;
+    $("#shown").textContent = code;
+    $("#file").href = URL.createObjectURL(new Blob([note.replace(/\n/g, "\r\n")], { type: "text/plain" }));
+    if (email) {
+      $("#mail").href = `mailto:${encodeURIComponent(email).replace("%40", "@")}?subject=${encodeURIComponent("My checklist recovery code")}&body=${encodeURIComponent(note.replace(/\n/g, "\r\n"))}`;
+      $("#mail").hidden = $("#mail-why").hidden = false;
+    }
+    $("#change").reset();
+    $("#change").hidden = true;
+    $("#done").hidden = false;
+    scrollTo(0, 0);
+    $("#done-title").focus();
+    $("#copy-code").addEventListener("click", (e) => copy(e.target, code));
+    $("#kept").addEventListener("change", (e) => { $("#open").disabled = !e.target.checked; });
+    $("#open").addEventListener("click", () => location.replace(base));
+  }
+}
+
+async function openVault(first, base, kit, client) {
+  const KEY = base.slice(1) + ":locked";
+  let key, rev = first.rev, state, mine;
+  try { key = await kit.getKey(); state = await kit.openState(key, first.data); } catch {
+    // Signed in, but this browser no longer has the key. Ask for the password again.
+    return document.querySelector("#out").requestSubmit();
+  }
+  try { mine = await kit.openState(key, localStorage.getItem(KEY)); } catch {}
+  document.querySelector("main").hidden = false;
+  client(state, base, {
+    mine,
+    keep(s) { kit.sealState(key, s).then((x) => localStorage.setItem(KEY, x)).catch(() => {}); },
+    forget() { try { localStorage.removeItem(KEY); } catch {} kit.dropKey().catch(() => {}); },
+    async load() {
+      const r = await fetch(base + "/state");
+      if (!r.ok) throw r.status;
+      const got = await r.json();
+      const s = await kit.openState(key, got.data);
+      rev = got.rev;
+      return s;
+    },
+    // If another device saved first, fold its changes in and try again.
+    async save(now, merge) {
+      let s = now();
+      for (let i = 0; i < 5; i++) {
+        const r = await fetch(base + "/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rev, data: await kit.sealState(key, s) }), keepalive: true });
+        if (r.ok) { rev = (await r.json()).rev; return s; }
+        if (r.status !== 409) throw r.status;
+        const got = await r.json();
+        s = merge(await kit.openState(key, got.data), merge(s, now()));
+        rev = got.rev;
+      }
+      throw 0;
+    },
+  });
 }
 
 /* ---------- styles ---------- */
@@ -497,7 +860,7 @@ button { cursor: pointer; }
 .btn--primary { min-height: 48px; background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); font-size: var(--text-md); }
 .btn--primary:hover { background: var(--color-ink-2); }
 .well { background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-card); padding: var(--space-md); }
-input[type="date"], input[type="password"] { width: 100%; min-height: 48px; padding: var(--space-xs) var(--space-sm); border: 1px solid var(--color-edge); border-radius: var(--radius-ctl); background: var(--color-paper); }
+input:is([type="date"], [type="password"], [type="text"], [type="email"]) { width: 100%; min-height: 48px; padding: var(--space-xs) var(--space-sm); border: 1px solid var(--color-edge); border-radius: var(--radius-ctl); background: var(--color-paper); }
 input[aria-invalid="true"] { border-color: var(--color-error); }
 
 .bar { position: sticky; top: 0; z-index: 10; background: var(--color-paper); border-bottom: 1px solid var(--color-ink); }
@@ -552,6 +915,22 @@ input[aria-invalid="true"] { border-color: var(--color-error); }
 .gate-form { width: 100%; max-width: 380px; display: grid; gap: var(--space-xs); }
 .gate-form label { margin: var(--space-md) 0 0; }
 .gate-form .btn { margin-top: var(--space-md); }
+.gate-form .btn[disabled] { opacity: 0.55; cursor: progress; }
+.gate-form > a { justify-self: start; padding-block: var(--space-sm); font-size: var(--text-sm); }
+.gate--wide .gate-form { max-width: 560px; }
+.gate-form .well { margin-block: var(--space-md) var(--space-xs); display: grid; gap: var(--space-sm); }
+.gate-form h2 { font-size: 1.125rem; letter-spacing: -0.02em; line-height: 1.3; }
+.gate-form ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-xs); color: var(--color-ink-2); }
+.gate-form li::marker { color: var(--color-ink); }
+.rules { font-size: var(--text-sm); }
+.rules li[data-ok="true"] { color: var(--color-accent); font-weight: 600; }
+.pair { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); align-items: center; }
+.gate-form .pair .btn { margin-top: 0; min-height: 44px; }
+.gate-form .tick { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-sm); align-items: start; padding-block: var(--space-sm); font-weight: 400; margin: 0; cursor: pointer; }
+.tick input { width: 24px; height: 24px; margin: 0; }
+.code { padding: var(--space-md); border: 1px solid var(--color-ink); border-radius: var(--radius-ctl); background: var(--color-paper); color: var(--color-ink); font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 1.125rem; font-weight: 600; line-height: 1.7; user-select: all; }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; }
+a.btn--primary:hover { color: var(--color-paper); }
 .error { color: var(--color-error); font-size: var(--text-sm); }
 
 @media (max-width: 48rem) {

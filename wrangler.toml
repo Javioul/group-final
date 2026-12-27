@@ -13,3 +13,8 @@ routes = [
 [[kv_namespaces]]
 binding = "HUB"
 id = "b058395a46154a44bf1be5eea4d9ac94"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scuba-vault"
+database_id = "8b01fcfb-e6cf-42a2-a6f4-4bb0fddbac4e"

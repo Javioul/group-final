@@ -10,16 +10,12 @@
 
 const HOST = "cooksdigital.com";
 
-// Same list, separate people. Each page has its own password, cookie and saved checks.
+// Each page has its own password, cookie, saved checks and list.
+// A page with a "content" key keeps its list in KV instead of this public repo:
+//   { lead, dateLabel, date, sections } where sections has the same shape as LIST.
 const PAGES = {
-  "/scuba": {
-    cookie: "scuba", secret: "SCUBA_HASH", key: "scuba:state",
-    lead: "For a veteran in Nevada rated 100 percent, permanent and total. Check things off as you go. It saves on every device.",
-  },
-  "/brad": {
-    cookie: "brad", secret: "BRAD_HASH", key: "brad:state",
-    lead: "Written for a veteran in Nevada rated 100 percent, permanent and total. Mark anything that does not fit you as not for me. It saves on every device.",
-  },
+  "/scuba": { cookie: "scuba", secret: "SCUBA_HASH", key: "scuba:state" },
+  "/brad": { cookie: "brad", secret: "BRAD_HASH", key: "brad:state", content: "brad:content" },
 };
 const OLD_HOME = "/scuba"; // where cooksdigital.net sends people
 const DAYS = 90; // how long a sign in lasts
@@ -28,6 +24,11 @@ const CHECKED = "December 27, 2026";
 // tag: short condition or time limit shown on the row
 // days: time limit counted from the separation date, so the page can show a real date
 // links: [label, url]
+const SCUBA = {
+  lead: "For a veteran in Nevada rated 100 percent, permanent and total. Check things off as you go. It saves on every device.",
+  dateLabel: "Date you separated",
+  date: "",
+};
 const LIST = [
   {
     id: "first", title: "Start here", note: "These make everything after them easier.",
@@ -121,9 +122,6 @@ const LIST = [
   },
 ];
 
-const ITEMS = LIST.flatMap((s) => s.items);
-const IDS = new Set(ITEMS.map((i) => i.id));
-
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -152,6 +150,11 @@ export default {
     if (rest === "/logout" && req.method === "POST") return go(who, "", 0);
 
     const ok = await signedIn(req, who);
+    if (ok) {
+      const c = who.content ? await env.HUB.get(who.content, { type: "json" }) : { ...SCUBA, sections: LIST };
+      if (!c) return text("This page is not set up yet.", 503);
+      Object.assign(who, c, { ids: new Set(c.sections.flatMap((x) => x.items.map((i) => i.id))) });
+    }
     if (!rest && isRead(req)) return ok ? page(listPage(await readState(env, who), who)) : page(loginPage(who, false));
     if (rest === "/state") {
       if (!ok) return json({ error: "Sign in again" }, 401);
@@ -200,12 +203,12 @@ async function signedIn(req, who) {
 // Shape: { items: { id: ["done" | "skip" | "", time] }, sep: ["YYYY-MM-DD" | "", time] }
 // Newest time wins for each entry, so a phone and a computer can both be open.
 
-function clean(x) {
+function clean(x, who) {
   const cap = Date.now() + 6e4;
   const time = (t) => (Number.isFinite(t) && t > 0 ? Math.min(t, cap) : 0);
   const out = { items: {}, sep: ["", 0] };
   for (const [id, v] of Object.entries((x && x.items) || {})) {
-    if (IDS.has(id) && Array.isArray(v) && ["done", "skip", ""].includes(v[0])) out.items[id] = [v[0], time(v[1])];
+    if (who.ids.has(id) && Array.isArray(v) && ["done", "skip", ""].includes(v[0])) out.items[id] = [v[0], time(v[1])];
   }
   if (x && Array.isArray(x.sep) && /^(\d{4}-\d\d-\d\d)?$/.test(x.sep[0])) out.sep = [x.sep[0], time(x.sep[1])];
   return out;
@@ -218,13 +221,15 @@ function merge(a, b) {
 }
 
 async function readState(env, who) {
-  return clean(await env.HUB.get(who.key, { type: "json" }));
+  const s = clean(await env.HUB.get(who.key, { type: "json" }), who);
+  if (!s.sep[1]) s.sep = [who.date, 0]; // the page's own date, until someone changes it
+  return s;
 }
 
 async function saveState(req, env, who) {
   let sent;
   try { sent = await req.json(); } catch { return json({ error: "Bad request" }, 400); }
-  const next = merge(await readState(env, who), clean(sent));
+  const next = merge(await readState(env, who), clean(sent, who));
   await env.HUB.put(who.key, JSON.stringify(next));
   return json(next);
 }
@@ -317,7 +322,7 @@ function listPage(state, who) {
       <p class="lead">${esc(who.lead)}</p>
     </div>
     <div class="well">
-      <label for="sep">Date you separated</label>
+      <label for="sep">${esc(who.dateLabel)}</label>
       <input id="sep" type="date" value="${state.sep[0]}">
       <p class="hint">Add it to see your real deadlines below.</p>
     </div>
@@ -332,7 +337,7 @@ function listPage(state, who) {
     <p id="saved" role="status"></p>
   </div>
   <p id="empty" class="empty" hidden>Nothing here yet.</p>
-  ${LIST.map((s) => `<section class="group" id="${s.id}" aria-labelledby="h-${s.id}">
+  ${who.sections.map((s) => `<section class="group" id="${s.id}" aria-labelledby="h-${s.id}">
     <div class="group-head"><h2 id="h-${s.id}">${esc(s.title)}</h2>${s.note ? `<p>${esc(s.note)}</p>` : ""}</div>
     <ul class="ruled">${s.items.map(row).join("")}</ul>
   </section>`).join("\n")}

@@ -1,6 +1,8 @@
 # Veteran benefits checklist
 
-A private, password protected checklist of benefits to sign up for after leaving the military with a 100 percent permanent and total VA rating, with Nevada benefits included. It runs at https://cooksdigital.com/scuba, with a second, separate copy at https://cooksdigital.com/brad.
+A private, password protected checklist of benefits to sign up for after leaving the military with a 100 percent permanent and total VA rating, with Nevada benefits included. It runs at https://cooksdigital.com/scuba.
+
+The same Worker also serves a separate private checklist at https://cooksdigital.com/brad. Its list is kept in KV under `brad:content`, not in this public repo.
 
 This repo used to hold the IT100 Group 1 hub. That site was retired on December 27, 2026. Its last version is in the git history at commit `35612bf`, and the class reports are still in `reports/`.
 

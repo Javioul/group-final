@@ -1,23 +1,26 @@
-# Group Final
+# Veteran benefits checklist
 
-Home base for Group 1 of Monroe University IT100 46: the final project where we recommend the technology a small business needs. Live at https://cooksdigital.net.
+A private, password protected checklist of benefits to sign up for after leaving the military with a 100 percent permanent and total VA rating, with Nevada benefits included. It runs at https://cooksdigital.net/scuba.
 
-## What the site has
-
-* Countdown and deadlines (official deadline Friday, December 11, 2026, 5 PM Eastern)
-* Our business: Fresh Press Dry Cleaners, one location
-* Team list, duties table, and a shared task board
-* Shared documents: drag and drop uploads up to 900 MB each, with Reviewed and Approved checkmarks for every member
-* Message board with reactions (thumbs up, thumbs down, smiley, !, ?)
-
-Everything is on one page at the root. There is no sign in, so anyone with the link can see it and download the files. Search engines are told not to list it.
+This repo used to hold the IT100 Group 1 hub. That site was retired on December 27, 2026. Its last version is in the git history at commit `35612bf`, and the class reports are still in `reports/`.
 
 ## How it runs
 
-A single Cloudflare Worker (`src/worker.js`) named `group-hub`. Files, review checkmarks, tasks and posts are stored in the Workers KV namespace bound as `HUB`. The route `*cooksdigital.net/*` sends the domain to the Worker, and `www` redirects to the bare domain.
+A single Cloudflare Worker (`src/worker.js`) named `group-hub`. The route `*cooksdigital.net/*` sends the domain to it. The root redirects to `/scuba`, and every old page, file and API address returns 404.
+
+* The password is checked on the server. Nothing from the list is sent before that.
+* `SCUBA_HASH` is a Worker secret holding the SHA 256 of the password. Never commit the password or the hash.
+* Checks and the separation date are saved in the Workers KV namespace bound as `HUB`, under the key `scuba:state`. The old hub data is still in that namespace, but nothing serves it.
+* Search engines are told not to list it.
+
+## Changing the password
+
+`printf '%s' 'new password' | sha256sum`, then save the hex value with `npx wrangler secret put SCUBA_HASH`. Everyone is signed out when it changes.
 
 ## Deploying a change
 
-With Wrangler: `npx wrangler deploy`
+`npx wrangler deploy`, or paste `src/worker.js` into the Cloudflare dashboard editor for `group-hub` and click Deploy.
 
-Or in the Cloudflare dashboard: Workers and Pages, group-hub, Edit code, paste `src/worker.js`, Deploy.
+## Keeping it current
+
+The list is the `LIST` array at the top of `src/worker.js`. Update `CHECKED` after confirming amounts and deadlines. VA pay changes every December and the Nevada tax exemption every July.

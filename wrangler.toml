@@ -1,8 +1,20 @@
 name = "group-hub"
 main = "src/worker.js"
 compatibility_date = "2026-11-29"
-routes = [{ pattern = "*cooksdigital.net/*", zone_name = "cooksdigital.net" }]
+# Only /scuba and /brad on cooksdigital.com comes here. The rest of that domain is the portfolio.
+routes = [
+  { pattern = "cooksdigital.com/scuba*", zone_name = "cooksdigital.com" },
+  { pattern = "www.cooksdigital.com/scuba*", zone_name = "cooksdigital.com" },
+  { pattern = "cooksdigital.com/brad*", zone_name = "cooksdigital.com" },
+  { pattern = "www.cooksdigital.com/brad*", zone_name = "cooksdigital.com" },
+  { pattern = "*cooksdigital.net/*", zone_name = "cooksdigital.net" },
+]
 
 [[kv_namespaces]]
 binding = "HUB"
 id = "b058395a46154a44bf1be5eea4d9ac94"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scuba-vault"
+database_id = "8b01fcfb-e6cf-42a2-a6f4-4bb0fddbac4e"

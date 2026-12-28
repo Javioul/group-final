@@ -907,7 +907,9 @@ input[aria-invalid="true"] { border-color: var(--color-error); }
 .row[data-state="done"] label { color: var(--color-muted); }
 .row:is([data-state="done"], [data-state="skip"]) .what p:not(.links) { display: none; }
 .row[data-state="skip"] :is(label, .links) { color: var(--color-muted); }
-.row[data-state="skip"] .check { border-color: var(--color-rule); }
+.row[data-state="skip"] :is(.check, .what, .tag) { opacity: 0.4; }
+.row[data-state="skip"] :is(.what label, .links a, .tag) { text-decoration: line-through; text-decoration-thickness: 2px; }
+.row[data-state="skip"] :is(.check, .what):is(:hover, :focus-within, :focus-visible) { opacity: 0.75; }
 
 .foot { display: grid; gap: var(--space-md); margin-block: var(--space-3xl) var(--space-2xl); padding-top: var(--space-lg); border-top: 1px solid var(--color-ink); }
 
